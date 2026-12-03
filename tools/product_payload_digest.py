@@ -25,9 +25,12 @@ def digest_header(app, aux=None):
     manifest={'app_bytes':len(raw),'sha256':digest.hex(),'image_bytes':struct.unpack_from('<I',raw,opt+56)[0],
         'trust_scope':'compiled product source identity; runtime rechecks full digest and actual PE parser'}
     if aux is not None:
-        aux=Path(aux)
-        if aux.is_symlink() or not aux.is_file():raise ValueError('Expected a regular AuxOS payload')
-        data=aux.read_bytes()
+        if isinstance(aux,(bytes,bytearray,memoryview)):
+            data=bytes(aux)
+        else:
+            aux=Path(aux)
+            if aux.is_symlink() or not aux.is_file():raise ValueError('Expected a regular AuxOS payload')
+            data=aux.read_bytes()
         if len(data)<4096 or data[:16].rstrip(b'\0')!=b'SUNUEFI-AUXv1':
             raise ValueError('Invalid embedded AuxOS payload')
         aux_digest=hashlib.sha256(data).digest()

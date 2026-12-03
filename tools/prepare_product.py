@@ -16,6 +16,7 @@ from simpleinit_build_identity import inspect as inspect_simpleinit
 from prepare_gui_profile import SETUP_DSC_ADDITIONS, SETUP_FV_MODULES
 from prepare_product_early_memory import prepare as prepare_early_memory, verify as verify_early_memory, unbind_memory_map
 from prepare_product_handoff import prepare as prepare_handoff, stage_provider, verify_provider
+from package_auxos_boot import compact as compact_auxos
 import piano_display_mapping as display_mapping
 import piano_vendor_inputs as vendor_inputs
 from core_source import core_source, has_core_source
@@ -66,7 +67,8 @@ NATIVE_NAMES=vendor_inputs.NATIVE_NAMES
 EARLY_DXE_SOURCE='vendor/piano/early-dxe/EnvDxeEnhanced'
 EARLY_DXE_NAMES=('EnvDxeEnhanced.inf','EnvDxeEnhanced.efi','EnvDxeEnhanced.depex')
 EARLY_DXE_PROVENANCE_SHA256='7395e9f88c3810aff7014d661569a32faba248c373d68a12c210c02f3c50a694'
-AUX_OS_PAYLOAD='vendor/auxos/AuxiliaryOS-test1-USB2-Role-tuning-LZMA.bin'
+AUX_OS_IMAGE='vendor/auxos/AuxiliaryOS.img'
+AUX_LZMA_COMPRESSOR='upstream/Mu-Silicium/Mu_Basecore/BaseTools/Source/C/bin/LzmaCompress'
 DISK_MODULES=('MdeModulePkg/Universal/Disk/DiskIoDxe/DiskIoDxe.inf',
     'MdeModulePkg/Universal/Disk/PartitionDxe/PartitionDxe.inf',
     'MdeModulePkg/Universal/Disk/UnicodeCollation/EnglishDxe/EnglishDxe.inf','FatPkg/EnhancedFatDxe/Fat.inf')
@@ -473,16 +475,17 @@ def prepare(root=ROOT):
     product_app=root/'artifacts/simpleinit/product'
     simpleinit=inspect_simpleinit(root/'build/simpleinit-product-edk2',product_app,True)
     if json.loads((product_app/'build-ok.json').read_text())!=simpleinit:raise ValueError('Product SimpleInit build identity stale')
-    aux_path=root/AUX_OS_PAYLOAD
-    if aux_path.is_symlink() or not aux_path.is_file():
-        raise ValueError('Embedded AuxOS payload is missing: '+AUX_OS_PAYLOAD)
-    aux=aux_path.read_bytes()
-    aux_format,aux_header,aux_kernel,aux_packed,aux_ramdisk_off,aux_ramdisk,aux_dtb_off,aux_dtb=struct.unpack_from(
-        '<IIQQQQQQ',aux,16)
-    if aux[:16].rstrip(b'\0')!=b'SUNUEFI-AUXv1' or aux_format!=1 or aux_header!=4096 or \
-       aux_packed>aux_ramdisk_off or aux_ramdisk_off+aux_ramdisk>aux_dtb_off or aux_dtb_off+aux_dtb>len(aux):
-        raise ValueError('Embedded AuxOS payload layout is invalid')
-    header,app_identity=digest_header(product_app/'SimpleInit.efi',aux_path)
+    aux_source=root/AUX_OS_IMAGE
+    compressor=root/AUX_LZMA_COMPRESSOR
+    if aux_source.is_symlink() or not aux_source.is_file():
+        raise ValueError('AuxOS source image is missing: '+AUX_OS_IMAGE)
+    if compressor.is_symlink() or not compressor.is_file():
+        raise ValueError('AuxOS LZMA compressor is missing: '+AUX_LZMA_COMPRESSOR)
+    aux,aux_record=compact_auxos(aux_source,compressor)
+    aux_record['source']=AUX_OS_IMAGE
+    header,app_identity=digest_header(product_app/'SimpleInit.efi',aux)
+    app_identity['aux_os'].update(source=AUX_OS_IMAGE,source_sha256=aux_record['source_sha256'],
+        kernel_packed_sha256=aux_record['kernel_packed_sha256'],compression=aux_record['compression'])
     raw=(product_app/'SimpleInit.efi').read_bytes()
     app_header=bytearray(128)
     aux_offset=(128+len(raw)+15)&~15
@@ -662,6 +665,7 @@ def prepare(root=ROOT):
       'backend_initialization_required':True,'backends':backend_status(),'runtime_readiness':'NOT_PRODUCT_DEVICE_VALIDATED',
       'service_compile_flags':list(flags),'display_diagnostic':display_test!='0','clock_init_trace':display_test=='2','sources':list((*SOURCE_NAMES,*COMPONENT_C_SOURCES,*OS_BOOT_INF_SOURCES,*OBSERVATION_INF_SOURCES)),'native_foundation':native_id,'os_boot':os_boot,'dxe_observation':observation,'early_memory':early_memory,
       'simpleinit':simpleinit,'simpleinit_payload':app_identity,'ui_hooks':ui,'pump_hooks':prepare_pump(root,apply=False),
+      'auxos':aux_record,
       'low_memory_contract':low_memory_contract,'pogo_mcu_firmware':pogo_firmware,'touch_firmware':touch_firmware,
       'display_mapping':display_contract,
       'native_late_handoff':handoff_hooks,'late_provider':late_provider,

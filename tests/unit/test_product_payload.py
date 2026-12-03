@@ -32,6 +32,8 @@ class ProductPayloadTests(unittest.TestCase):
             auxiliary=bytearray(4096);auxiliary[:13]=b'SUNUEFI-AUXv1'
             aux=folder/'aux.bin';aux.write_bytes(auxiliary)
             header,info=digest.digest_header(app,aux)
+            _,from_bytes=digest.digest_header(app,aux.read_bytes())
+            self.assertEqual(info,from_bytes)
             self.assertEqual(info['app_bytes'],4096)
             self.assertEqual(info['aux_os']['bytes'],4096)
             (folder/'PianoProductSimpleInitDigest.h').write_text(header)
