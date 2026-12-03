@@ -66,6 +66,7 @@ NATIVE_NAMES=vendor_inputs.NATIVE_NAMES
 EARLY_DXE_SOURCE='vendor/piano/early-dxe/EnvDxeEnhanced'
 EARLY_DXE_NAMES=('EnvDxeEnhanced.inf','EnvDxeEnhanced.efi','EnvDxeEnhanced.depex')
 EARLY_DXE_PROVENANCE_SHA256='7395e9f88c3810aff7014d661569a32faba248c373d68a12c210c02f3c50a694'
+AUX_OS_PAYLOAD='vendor/auxos/AuxiliaryOS-test1-USB2-Role-tuning-LZMA.bin'
 DISK_MODULES=('MdeModulePkg/Universal/Disk/DiskIoDxe/DiskIoDxe.inf',
     'MdeModulePkg/Universal/Disk/PartitionDxe/PartitionDxe.inf',
     'MdeModulePkg/Universal/Disk/UnicodeCollation/EnglishDxe/EnglishDxe.inf','FatPkg/EnhancedFatDxe/Fat.inf')
@@ -472,9 +473,27 @@ def prepare(root=ROOT):
     product_app=root/'artifacts/simpleinit/product'
     simpleinit=inspect_simpleinit(root/'build/simpleinit-product-edk2',product_app,True)
     if json.loads((product_app/'build-ok.json').read_text())!=simpleinit:raise ValueError('Product SimpleInit build identity stale')
-    header,app_identity=digest_header(product_app/'SimpleInit.efi')
+    aux_path=root/AUX_OS_PAYLOAD
+    if aux_path.is_symlink() or not aux_path.is_file():
+        raise ValueError('Embedded AuxOS payload is missing: '+AUX_OS_PAYLOAD)
+    aux=aux_path.read_bytes()
+    aux_format,aux_header,aux_kernel,aux_packed,aux_ramdisk_off,aux_ramdisk,aux_dtb_off,aux_dtb=struct.unpack_from(
+        '<IIQQQQQQ',aux,16)
+    if aux[:16].rstrip(b'\0')!=b'SUNUEFI-AUXv1' or aux_format!=1 or aux_header!=4096 or \
+       aux_packed>aux_ramdisk_off or aux_ramdisk_off+aux_ramdisk>aux_dtb_off or aux_dtb_off+aux_dtb>len(aux):
+        raise ValueError('Embedded AuxOS payload layout is invalid')
+    header,app_identity=digest_header(product_app/'SimpleInit.efi',aux_path)
     raw=(product_app/'SimpleInit.efi').read_bytes()
-    (product_app/'app-payload.bin').write_bytes(struct.pack('<16sIIQ32s',b'SUNUEFI-APPv1\0',1,64,len(raw),hashlib.sha256(raw).digest())+raw)
+    app_header=bytearray(128)
+    aux_offset=(128+len(raw)+15)&~15
+    app_bytes=aux_offset+len(aux)
+    struct.pack_into('<16sIIQ32sQQ32sIIII',app_header,0,b'SUNUEFI-APPv2\0',2,128,
+        len(raw),hashlib.sha256(raw).digest(),aux_offset,len(aux),hashlib.sha256(aux).digest(),1,0,0,0)
+    app_payload=bytearray(app_bytes)
+    app_payload[:128]=app_header
+    app_payload[128:128+len(raw)]=raw
+    app_payload[aux_offset:aux_offset+len(aux)]=aux
+    (product_app/'app-payload.bin').write_bytes(app_payload)
     target=root/'uefi/platforms/pianoProductPkg'
     if target.exists():shutil.rmtree(target)
     shutil.copytree(root/'uefi/platforms/pianoProbePkg',target)
@@ -486,6 +505,14 @@ def prepare(root=ROOT):
     shutil.rmtree(target/'Library/RamLogSerialPortLib')
     shutil.copytree(root/'uefi/components/product-support',target,dirs_exist_ok=True)
     shutil.copytree(root/'uefi/components/acpi',target/'AcpiTables')
+    # ProductCore decodes an in-memory payload with the upstream LZMA decoder.
+    # It does not consume GUID-defined FV sections or register their handlers.
+    lzma_source=root/'upstream/Mu-Silicium/Mu_Basecore/MdeModulePkg/Library/LzmaCustomDecompressLib'
+    lzma_target=target/'Library/PianoLzmaDecodeLib'
+    for name in ('LzmaDecompress.c','LzmaDecompressLibInternal.h','UefiLzma.h'):
+        shutil.copyfile(lzma_source/name,lzma_target/name)
+    shutil.copytree(lzma_source/'Sdk/C',lzma_target/'Sdk/C',ignore=shutil.ignore_patterns('*.c'))
+    shutil.copyfile(lzma_source/'Sdk/C/LzmaDec.c',lzma_target/'Sdk/C/LzmaDec.c')
     app=target/'Applications/ProductCore';app.mkdir(parents=True)
     for name in SOURCE_NAMES:shutil.copyfile(core_source(name, root),app/name)
     from compose_piano_dtb import read_fdt
@@ -585,6 +612,7 @@ def prepare(root=ROOT):
       OpensslLib|OpensslPkg/Library/OpensslLib/OpensslLib.inf
       IntrinsicLib|CryptoPkg/Library/IntrinsicLib/IntrinsicLib.inf
       RngLib|MdePkg/Library/BaseRngLibNull/BaseRngLibNull.inf
+      NULL|pianoProductPkg/Library/PianoLzmaDecodeLib/PianoLzmaDecodeLib.inf
   }
   ShellPkg/Application/Shell/Shell.inf {
     <PcdsFixedAtBuild>

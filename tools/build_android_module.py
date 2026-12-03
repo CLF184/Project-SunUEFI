@@ -94,8 +94,17 @@ def product_payload(folder):
             ramdisk_at + ramdisk_bytes <= len(image), 'Product kernel/APP bounds differ')
     app = image[ramdisk_at:ramdisk_at + ramdisk_bytes]
     magic, app_version, header, size, app_sha = struct.unpack_from('<16sIIQ32s', app)
-    require(magic == b'SUNUEFI-APPv1\0'.ljust(16, b'\0') and app_version == 1 and header == 64 and
-            size == len(app) - 64 and app_sha == hashlib.sha256(app[64:]).digest(), 'Invalid APPv1 envelope')
+    if magic == b'SUNUEFI-APPv1\0'.ljust(16, b'\0'):
+        require(app_version == 1 and header == 64 and size == len(app) - 64 and
+                app_sha == hashlib.sha256(app[64:]).digest(), 'Invalid APPv1 envelope')
+    else:
+        require(magic == b'SUNUEFI-APPv2\0'.ljust(16, b'\0') and app_version == 2 and header == 128,
+                'Invalid APPv2 envelope')
+        aux_offset, aux_bytes, aux_sha, aux_format, aux_flags = struct.unpack_from('<QQ32sII', app, 64)
+        require(aux_format == 1 and aux_flags == 0 and size >= 4096 and
+                aux_offset >= 128 + size and aux_bytes >= 4096 and aux_offset + aux_bytes == len(app) and
+                app_sha == hashlib.sha256(app[128:128 + size]).digest() and
+                aux_sha == hashlib.sha256(app[aux_offset:]).digest(), 'Invalid APPv2 payload')
     require(len(fd) == 0x300000 and len(shim) >= 64 and shim[56:60] == b'ARM\x64', 'Unexpected FD/BootShim')
     stream = zlib.decompressobj(16 + zlib.MAX_WBITS)
     raw = stream.decompress(image[4096:4096 + kernel_bytes], len(shim) + len(fd) + 1)

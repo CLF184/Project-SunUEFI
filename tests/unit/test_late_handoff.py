@@ -1,10 +1,10 @@
 import sys
 from pathlib import Path
 import importlib.util,os,subprocess,tempfile,unittest,re,shutil,sys
-from core_source import core_include_flags
 ROOT=Path(__file__).resolve().parents[2];BASE=ROOT/'upstream/Mu-Silicium/Mu_Basecore'
 TOOLCHAIN=Path(os.environ.get('SUNUEFI_TOOLCHAIN_ROOT',ROOT/'build/host-tools/usr'))
 sys.path.insert(0,str(ROOT/'tools'))
+from core_source import core_include_flags
 spec=importlib.util.spec_from_file_location('late_prepare',ROOT/'tools/prepare_product_handoff.py');prepare=importlib.util.module_from_spec(spec);spec.loader.exec_module(prepare)
 def function(text,name):
  matches=re.finditer(r'(?m)^(?:STATIC\s+)?(?:EFI_STATUS\s+(?:EFIAPI\s+)?|BOOLEAN\s+|UINTN\s+|EFI_LOADED_IMAGE_PROTOCOL\s*\*\s*)'+name+r'\s*\(',text)
@@ -137,7 +137,7 @@ class LateHandoffTests(unittest.TestCase):
      str(ROOT/'uefi/components/product-handoff/Mu_Basecore/MdePkg/Library/PianoProductExitLib/PianoProductExitLib.c'),
      str(ROOT/'uefi/components/os-boot/PianoCpuInput.c'),'-lcrypto','-o',str(exe)]
    subprocess.run(command,check=True,timeout=60)
-   for case in (*range(30),40,41,*range(50,74)):subprocess.run([str(exe),str(case)],check=True,timeout=60)
+   for case in (*range(30),40,41,42,43,*range(50,74)):subprocess.run([str(exe),str(case)],check=True,timeout=60)
    native=p/'native-launch';joint=list(command)
    joint[joint.index(str(ROOT/'tests/native/PianoLateHandoffTest.c'))]=str(ROOT/'tests/native/PianoNativeLaunchTest.c')
    joint[joint.index('-o')+1]=str(native)

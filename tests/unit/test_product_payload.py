@@ -26,10 +26,14 @@ def fixture():
 class ProductPayloadTests(unittest.TestCase):
     def test_actual_c_bounded_registry_and_arm64_compile(self):
         inc=ROOT/'upstream/Mu-Silicium/Mu_Basecore/MdePkg/Include'
-        extra=[ROOT/'upstream/Mu-Silicium/Silicon/Silicium/SiliciumPkg/Include',ROOT/'upstream/Mu-Silicium/Mu_Basecore/CryptoPkg/Include']
+        extra=[ROOT/'uefi/core/usb',ROOT/'upstream/Mu-Silicium/Silicon/Silicium/SiliciumPkg/Include',ROOT/'upstream/Mu-Silicium/Mu_Basecore/CryptoPkg/Include']
         with tempfile.TemporaryDirectory(prefix='product-payload-') as tmp:
             folder=Path(tmp);app=folder/'app.efi';app.write_bytes(fixture())
-            header,info=digest.digest_header(app);self.assertEqual(info['app_bytes'],4096)
+            auxiliary=bytearray(4096);auxiliary[:13]=b'SUNUEFI-AUXv1'
+            aux=folder/'aux.bin';aux.write_bytes(auxiliary)
+            header,info=digest.digest_header(app,aux)
+            self.assertEqual(info['app_bytes'],4096)
+            self.assertEqual(info['aux_os']['bytes'],4096)
             (folder/'PianoProductSimpleInitDigest.h').write_text(header)
             executable=folder/'test'
             flags=['-I',str(folder),'-I',str(inc),'-I',str(inc/HOST_PROCESSOR_BIND)]

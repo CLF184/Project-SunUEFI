@@ -4,6 +4,7 @@
 #include "../../components/product-support/Library/ProductBootManagerLib/ProductSplashAssets.h"
 #include "EarlyKeys.h"
 #include "BootRequest.h"
+#include "BootSelect.h"
 
 int PianoEarlySplashAllowed(const void *Fdt);
 
@@ -69,11 +70,6 @@ STATIC VOID DrawBrand(VOID) {
   PIANO_SPLASH_REPORT Report;
   if(PianoProductDrawSplash(&Gop,Alive,&Report)!=EFI_SUCCESS)return;
 }
-VOID PianoEarlyDrawSplash(CONST VOID *Fdt) {
-  if(!CanDraw(Fdt))return;
-  DrawBrand();FlushFrame();
-}
-
 STATIC VOID Rect(UINT32 X,UINT32 Y,UINT32 W,UINT32 H,UINT32 Rgb) {
   EFI_GRAPHICS_OUTPUT_BLT_PIXEL P={(UINT8)Rgb,(UINT8)(Rgb>>8),(UINT8)(Rgb>>16),0};
   Fill(NULL,&P,EfiBltVideoFill,0,0,X,Y,W,H,0);
@@ -91,6 +87,13 @@ STATIC VOID Text(CONST CHAR8 *String,UINT32 X,UINT32 Y,UINT32 Scale,UINT32 Rgb) 
   }
 }
 
+VOID PianoEarlyDrawSplash(CONST VOID *Fdt) {
+  if(!CanDraw(Fdt))return;
+  DrawBrand();
+  Text("SELECTOR  BOOTSHIM",192,1500,9,0x2254B5);
+  FlushFrame();
+}
+
 // Exported for a host-rendered preview of the exact framebuffer drawing code.
 VOID PianoEarlyDrawChoice(unsigned Target,unsigned Seconds,int HaveKeys,int Initial) {
   if(Initial) {
@@ -98,13 +101,17 @@ VOID PianoEarlyDrawChoice(unsigned Target,unsigned Seconds,int HaveKeys,int Init
     Rect(0,1010,FRAME_WIDTH,FRAME_HEIGHT-1010,0xFFFFFF);
     Text("SELECT STARTUP",700,1050,9,0x565B63);
   }
-  for(unsigned I=0;I<2;++I) {
-    int Selected=(Target!=0)==(I!=0);
-    UINT32 Y=1170+I*250;
-    Rect(700,Y,1800,200,Selected?0x4273E2:0xE7EAF0);
-    Rect(704,Y+4,1792,192,Selected?0xEEF4FF:0xF8F9FB);
-    Text(I?"UEFI":"ANDROID",810,Y+55,13,Selected?0x2254B5:0x383D46);
-    if(Selected)Text("SELECTED",1950,Y+68,8,0x4273E2);
+  for(unsigned I=0;I<3;++I) {
+    int Selected=(I==0 && Target==PIANO_SELECT_NORMAL) ||
+                 (I==1 && Target==PIANO_SELECT_RECOVERY) ||
+                 (I==2 && Target==PIANO_SELECT_WINDOWS);
+    UINT32 Y=1150+I*180;
+    Rect(700,Y,1800,150,Selected?0x4273E2:0xE7EAF0);
+    Rect(704,Y+4,1792,142,Selected?0xEEF4FF:0xF8F9FB);
+    if(I==0)Text("ANDROID",810,Y+45,11,Selected?0x2254B5:0x383D46);
+    else if(I==1)Text("UEFI",810,Y+45,11,Selected?0x2254B5:0x383D46);
+    else Text("WINDOWS",810,Y+45,11,Selected?0x2254B5:0x383D46);
+    if(Selected)Text("SELECTED",1950,Y+56,8,0x4273E2);
   }
   Rect(690,1690,1900,130,0xFFFFFF);
   CHAR8 Count[]="AUTO START IN 3 SECONDS";Count[14]=(CHAR8)('0'+Seconds);
@@ -112,7 +119,7 @@ VOID PianoEarlyDrawChoice(unsigned Target,unsigned Seconds,int HaveKeys,int Init
   Rect(700,1805,1800,8,0xE9EDF3);
   if(Seconds)Rect(700,1805,600*Seconds,8,0x4273E2);
   Rect(0,1880,FRAME_WIDTH,256,0xFFFFFF);
-  Text(HaveKeys?"VOLUME UP  ANDROID     VOLUME DOWN  UEFI":"CONTINUING SAVED STARTUP",192,1910,6,0x656B75);
+  Text(HaveKeys?"VOLUME UP  PREVIOUS     VOLUME DOWN  NEXT":"CONTINUING SAVED STARTUP",192,1910,6,0x656B75);
   if(HaveKeys)Text("POWER  CONFIRM     THIS CHOICE IS FOR THIS BOOT ONLY",192,2010,5,0x848A94);
   FlushFrame();
 }
@@ -127,6 +134,8 @@ unsigned PianoEarlyChoose(CONST VOID *Fdt,unsigned DefaultTarget) {
   int HaveKeys=PianoEarlyKeysStart(Fdt,&Keys);
   if(HaveKeys && !PianoEarlyKeysSample(&Keys,&Stable))HaveKeys=0;
   Candidate=Stable;
+  if(DefaultTarget!=PIANO_SELECT_NORMAL && DefaultTarget!=PIANO_SELECT_RECOVERY &&
+     DefaultTarget!=PIANO_SELECT_WINDOWS)DefaultTarget=PIANO_SELECT_RECOVERY;
   unsigned Selected=DefaultTarget,Seconds=3,Shown=3,Samples=0;
   PianoEarlyDrawChoice(Selected,Seconds,HaveKeys,1);
   // Count the full three seconds after the first frame has reached memory.
@@ -152,8 +161,16 @@ unsigned PianoEarlyChoose(CONST VOID *Fdt,unsigned DefaultTarget) {
       if(!(Now&PIANO_EARLY_KEY_POWER) &&
          (Now&(PIANO_EARLY_KEY_UP|PIANO_EARLY_KEY_DOWN))!=
              (PIANO_EARLY_KEY_UP|PIANO_EARLY_KEY_DOWN)) {
-        if(Pressed&PIANO_EARLY_KEY_UP)Selected=PIANO_BOOT_REQUEST_NONE;
-        if(Pressed&PIANO_EARLY_KEY_DOWN)Selected=PIANO_BOOT_REQUEST_LINUX;
+        if(Pressed&PIANO_EARLY_KEY_UP) {
+          if(Selected==PIANO_SELECT_NORMAL)Selected=PIANO_SELECT_WINDOWS;
+          else if(Selected==PIANO_SELECT_WINDOWS)Selected=PIANO_SELECT_RECOVERY;
+          else Selected=PIANO_SELECT_NORMAL;
+        }
+        if(Pressed&PIANO_EARLY_KEY_DOWN) {
+          if(Selected==PIANO_SELECT_NORMAL)Selected=PIANO_SELECT_RECOVERY;
+          else if(Selected==PIANO_SELECT_RECOVERY)Selected=PIANO_SELECT_WINDOWS;
+          else Selected=PIANO_SELECT_NORMAL;
+        }
         if(Pressed&(PIANO_EARLY_KEY_UP|PIANO_EARLY_KEY_DOWN)) {
           Shown=Seconds=3;
           PianoEarlyDrawChoice(Selected,3,HaveKeys,0);
@@ -170,7 +187,9 @@ unsigned PianoEarlyChoose(CONST VOID *Fdt,unsigned DefaultTarget) {
   // Leave a visible handoff message. No later native display driver is used
   // on Android; the original GKI sees the exact ABL register/DTB/initrd tuple.
   Rect(690,1690,1900,130,0xFFFFFF);
-  Text(Selected?"STARTING UEFI":"STARTING ANDROID",700,1710,8,0x656B75);
+  Text(Selected==PIANO_SELECT_NORMAL?"STARTING ANDROID":
+       Selected==PIANO_SELECT_WINDOWS?"STARTING WINDOWS":"STARTING UEFI",
+       700,1710,8,0x656B75);
   FlushFrame();return Selected;
 #else
   (VOID)Fdt;return DefaultTarget;

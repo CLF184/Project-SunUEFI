@@ -137,6 +137,19 @@ class FirmwareWorkspaceTests(unittest.TestCase):
         self.assertEqual(git(workspace / 'upstream/Mu-Silicium', 'rev-parse', 'HEAD').decode().strip(), commit)
         self.assertTrue(validate_sources(self.root))
 
+    def test_unpopulated_optional_submodule_is_ignored(self):
+        nested = self.base / 'optional-nested'
+        repository(nested, 'optional')
+        source = self.root / 'upstream/Mu-Silicium'
+        git(source, 'submodule', 'add', '-q', str(nested), 'Common/Optional')
+        git(source, 'commit', '-qam', 'test: add optional nested source')
+        pins = json.loads((self.root / 'sources.lock.json').read_text())
+        pins['Mu-Silicium']['commit'] = git(source, 'rev-parse', 'HEAD').decode().strip()
+        (self.root / 'sources.lock.json').write_text(json.dumps(pins))
+        checkout = source / 'Common/Optional'
+        (checkout / 'source.c').unlink()
+        self.assertEqual(prepare(self.root), self.root / 'build/firmware-workspace')
+
     def test_actual_build_inputs_ignore_unrelated_tools_and_documentation(self):
         workspace = prepare(self.root)
         (self.root / 'tools/unrelated_linux.py').write_text('# changed unrelated tool\n')

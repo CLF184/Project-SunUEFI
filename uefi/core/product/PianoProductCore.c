@@ -64,11 +64,15 @@ STATIC PIANO_UFS_PRODUCT_VOLUME mProductVolume;
 STATIC PIANO_PRODUCT_DISPLAY_STARTUP_REPORT mDisplayStartup;
 STATIC PIANO_SMMU_RETIRED_USB_PROOF mStartupUsbProof;
 STATIC UINT32 mStartupTarget;
+STATIC CONST VOID *mEmbeddedAuxOs;
+STATIC UINTN mEmbeddedAuxOsBytes;
+STATIC UINT8 mEmbeddedAuxOsSha256[32];
 STATIC volatile BOOLEAN mBootLogExited;
 STATIC EFI_EVENT mBootLogExitEvent;
 STATIC BOOLEAN mBootLogEnabled,mBootLogCounterDown;
 STATIC UINT64 mBootLogStart;
 STATIC CONST CHAR8 *mBootLogStage="PAYLOAD";
+STATIC CONST CHAR16 *mPayloadStep=L"载荷初始化";
 STATIC CONST CHAR8 *mHandoffStage="not-started";
 STATIC CONST CHAR16 *mHandoffFailure;
 STATIC VOID BootLogReturned(VOID);
@@ -315,7 +319,8 @@ STATIC VOID FailStop(EFI_STATUS Status) {
     }else if(!AsciiStrnCmp(mBootLogStage,"UFS",3))Detail=L"存储初始化失败";
     else if(!AsciiStrCmp(mBootLogStage,"USB"))Detail=L"USB 初始化失败";
     else if(!AsciiStrCmp(mBootLogStage,"INPUT"))Detail=L"输入初始化失败";
-    else if(!AsciiStrCmp(mBootLogStage,"PAYLOAD"))Detail=L"引导文件不可用";
+    else if(!AsciiStrCmp(mBootLogStage,"PAYLOAD"))Detail=mPayloadStep;
+    else if(!AsciiStrCmp(mBootLogStage,"WINDOWS"))Detail=L"AuxOS 交接失败";
     CHAR16 StorageDetail[112];
     if(!mUfsStarted && !AsciiStrnCmp(mBootLogStage,"UFS",3)){
       CONST CHAR8 *Diagnostic=PianoUfsStartupDiagnostic();
@@ -343,6 +348,21 @@ STATIC BOOLEAN LateServicesAlive(VOID *Context) {
 }
 STATIC VOID LateFailStop(VOID *Context,EFI_STATUS Status) {
   (VOID)Context;FailStop(Status);
+}
+STATIC BOOLEAN ValidateEmbeddedExit(EFI_HANDLE Image) {
+  // Windows is handed off before foundation, display, input, UFS or owners.
+  return mStartupTarget==4 && !mUfsAttempted && !mInputStarted &&
+         !mDisplayStartup.Held && !mOwners.Report.Initialized &&
+         PianoRawLinuxEmbeddedPrepared(Image);
+}
+STATIC EFI_STATUS ArmEmbeddedExit(EFI_HANDLE Image) {
+  PIANO_LATE_HANDOFF_ENV Env={.Services=gBS,.SystemTable=gST,.ParentImage=Image,
+    .Owners=&mOwners,.BootServicesAlive=LateServicesAlive,.CheckMemory=PianoProductMemoryCheck,
+    .ValidateMemory=PianoProductMemoryValidate,.FailStop=LateFailStop,.ValidateEmbedded=ValidateEmbeddedExit};
+  EFI_STATUS Status=PianoLateHandoffInitialize(&mLateHandoff,&Env);
+  if(Status==EFI_SUCCESS)Status=PianoLateHandoffArmEmbedded(&mLateHandoff,Image);
+  DEBUG((DEBUG_WARN,"PIANO_AUXOS_EXIT_AUTH status=%r\n",Status));
+  return Status;
 }
 EFI_STATUS PianoProductLateArm(VOID *Context,EFI_HANDLE Image,CONST EFI_LOADED_IMAGE_PROTOCOL *Identity) {
   (VOID)Context;
@@ -620,10 +640,33 @@ EFI_STATUS EFIAPI PianoProductCoreEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *Syste
   BootLogStart();
   // Use the device tree from the validated BootShim handoff.
   PIANO_PRODUCT_PAYLOAD_VIEW Source={0};CONST VOID *Fdt=NULL;
+  mPayloadStep=L"CORE APPv2";
   EFI_STATUS Status=PianoProductAcquireSimpleInit(&Source,&Fdt);
-  if(Status==EFI_SUCCESS)mStartupTarget=PianoProductPayloadBootTarget();
+  if(Status==EFI_SUCCESS) {
+    mPayloadStep=L"CORE FDT";
+    mStartupTarget=PianoProductPayloadBootTarget();
+  }
+  if(Status==EFI_SUCCESS && mStartupTarget==4) {
+    mPayloadStep=L"CORE AUXOS";
+    CONST UINT8 *Sha=NULL;
+    Status=PianoProductPayloadGetAuxOs(&Source,&mEmbeddedAuxOs,&mEmbeddedAuxOsBytes,&Sha);
+    if(Status==EFI_SUCCESS)CopyMem(mEmbeddedAuxOsSha256,Sha,sizeof(mEmbeddedAuxOsSha256));
+  }
   if(Source.Lease!=NULL){EFI_STATUS Release=PianoProductReleaseSimpleInit(&Source);if(Release!=EFI_SUCCESS)FailStop(Release);}
   if(Status==EFI_SUCCESS && Fdt==NULL)Status=EFI_COMPROMISED_DATA;
+  if(Status!=EFI_SUCCESS){
+    mBootLogStage="PAYLOAD";FailStop(Status);
+  }
+  if(Status==EFI_SUCCESS && mStartupTarget==4) {
+    if(mEmbeddedAuxOs==NULL || !mEmbeddedAuxOsBytes){mBootLogStage="PAYLOAD";FailStop(EFI_COMPROMISED_DATA);}
+    BootLogStage("PAYLOAD",EFI_SUCCESS);
+    (VOID)PianoProductBootLogMessage(L"正在启动 AuxOS",L"正在校验内嵌载荷",EFI_SUCCESS,FALSE);
+    mHandoffStage="windows-auxos";
+    mHandoffFailure=L"AuxOS 交接失败";
+    Status=PianoRawLinuxBootEmbeddedAuxOs(Image,SystemTable,Fdt,mEmbeddedAuxOs,mEmbeddedAuxOsBytes,
+      mEmbeddedAuxOsSha256,ArmEmbeddedExit);
+    mBootLogStage="WINDOWS";FailStop(Status);
+  }
   BootLogStage("PAYLOAD",Status);
   if(Status!=EFI_SUCCESS){BootLogReturned();return Status;}
   ReportRequiredBackends();

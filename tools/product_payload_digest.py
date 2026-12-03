@@ -7,7 +7,7 @@ from pathlib import Path
 import struct
 
 
-def digest_header(app):
+def digest_header(app, aux=None):
     app=Path(app)
     if app.is_symlink() or not app.is_file():raise ValueError('Expected a regular built SimpleInit EFI file')
     raw=app.read_bytes()
@@ -22,15 +22,27 @@ def digest_header(app):
     header='// Generated from the real built SimpleInit.efi; do not edit.\n#pragma once\n'
     header+=f'#define PIANO_PRODUCT_SIMPLEINIT_BYTES {len(raw)}U\n'
     header+='STATIC CONST UINT8 mPianoProductSimpleInitSha256[32]={'+','.join(f'0x{x:02x}' for x in digest)+'};\n'
-    return header,{'app_bytes':len(raw),'sha256':digest.hex(),'image_bytes':struct.unpack_from('<I',raw,opt+56)[0],
+    manifest={'app_bytes':len(raw),'sha256':digest.hex(),'image_bytes':struct.unpack_from('<I',raw,opt+56)[0],
         'trust_scope':'compiled product source identity; runtime rechecks full digest and actual PE parser'}
+    if aux is not None:
+        aux=Path(aux)
+        if aux.is_symlink() or not aux.is_file():raise ValueError('Expected a regular AuxOS payload')
+        data=aux.read_bytes()
+        if len(data)<4096 or data[:16].rstrip(b'\0')!=b'SUNUEFI-AUXv1':
+            raise ValueError('Invalid embedded AuxOS payload')
+        aux_digest=hashlib.sha256(data).digest()
+        header+=f'#define PIANO_PRODUCT_AUX_OS_BYTES {len(data)}U\n'
+        header+='STATIC CONST UINT8 mPianoProductAuxOsSha256[32]={'+','.join(f'0x{x:02x}' for x in aux_digest)+'};\n'
+        manifest['aux_os']={'bytes':len(data),'sha256':aux_digest.hex()}
+    return header,manifest
 
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--app',type=Path,required=True)
+    parser.add_argument('--aux',type=Path)
     parser.add_argument('--output',type=Path,required=True)
-    args=parser.parse_args();header,manifest=digest_header(args.app)
+    args=parser.parse_args();header,manifest=digest_header(args.app,args.aux)
     with args.output.open('x') as out:out.write(header)
     print(json.dumps(manifest,indent=2))
 

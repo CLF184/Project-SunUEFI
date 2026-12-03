@@ -6,6 +6,7 @@
 
 #define PIANO_SELECT_NORMAL 0
 #define PIANO_SELECT_RECOVERY 1 /* Legacy name for the EDK2/menu request, not Mi Recovery. */
+#define PIANO_SELECT_WINDOWS 4 /* Enter SunUEFI, then load AuxiliaryOS for Windows. */
 #define PIANO_SELECT_INVALID_METADATA (-1)
 #define PIANO_SELECT_MAX_FDT 0x200000U
 
