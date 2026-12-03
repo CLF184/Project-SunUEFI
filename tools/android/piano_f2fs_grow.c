@@ -21,7 +21,10 @@
 #define JSMN_STATIC
 #include "../../android/native/jsmn.h"
 
-#define EARLY_DIR "/mnt/vendor/persist/sunuefi/storage"
+#define ESP_DEVICE "/dev/block/by-name/sunuefi_esp"
+#define EARLY_MOUNT "/mnt/vendor/sunuefi_esp"
+#define EARLY_ROOT EARLY_MOUNT "/sunuefi"
+#define EARLY_DIR EARLY_ROOT "/storage"
 #define EARLY_TOOL EARLY_DIR "/piano-resize-f2fs"
 #define EARLY_CHECK EARLY_DIR "/fsck.f2fs"
 #define EARLY_RESIZE EARLY_DIR "/resize.f2fs"
@@ -32,7 +35,10 @@
 #define RECEIPT "/data/adb/piano-sunuefi/storage/android-expansion.json"
 #define RC_TEXT \
     "on late-fs\n" \
+    "    mkdir /mnt/vendor/sunuefi_esp 0700 root root\n" \
+    "    mount vfat /dev/block/by-name/sunuefi_esp /mnt/vendor/sunuefi_esp nosuid,nodev uid=0,gid=0,fmask=0077,dmask=0077,context=u:object_r:system_file:s0\n" \
     "    exec u:r:ksu:s0 root -- " EARLY_TOOL " early-grow --execute\n" \
+    "    umount /mnt/vendor/sunuefi_esp\n" \
     "\non post-fs-data\n" \
     "    write /dev/.sunuefi-storage-late 1\n"
 #define PATH_BYTES 4096
@@ -51,6 +57,45 @@ static int secure_dir(const char *path) {
     if (mkdir(path, 0700) && errno != EEXIST) return -1;
     if (lstat(path, &st) || !S_ISDIR(st.st_mode) || st.st_uid || chmod(path, 0700)) return -1;
     return 0;
+}
+
+static int esp_mount(int *mounted) {
+    *mounted = 0;
+    FILE *stream = fopen("/proc/mounts", "r");
+    if (!stream) return -1;
+    char device[PATH_BYTES], path[PATH_BYTES], type[64], options[8192], line[16384];
+    while (fgets(line, sizeof(line), stream)) {
+        if (sscanf(line, "%4095s %4095s %63s %8191s", device, path, type, options) == 4 &&
+            !strcmp(path, EARLY_MOUNT)) {
+            fclose(stream);
+            return !strcmp(type, "vfat") ? 0 : -1;
+        }
+    }
+    fclose(stream);
+    if (secure_dir(EARLY_MOUNT) ||
+        mount(ESP_DEVICE, EARLY_MOUNT, "vfat", MS_NOSUID | MS_NODEV,
+              "uid=0,gid=0,fmask=0077,dmask=0077,context=u:object_r:system_file:s0"))
+        return -1;
+    *mounted = 1;
+    return 0;
+}
+
+static int early_dir(const char *path) {
+    struct stat st;
+    if (mkdir(path, 0700) && errno != EEXIST) return -1;
+    return lstat(path, &st) || !S_ISDIR(st.st_mode) ? -1 : 0;
+}
+
+static void esp_unmount(int mounted) {
+    if (mounted) (void)umount2(EARLY_MOUNT, MNT_DETACH);
+}
+
+int piano_f2fs_esp_mount(int *mounted) {
+    return esp_mount(mounted);
+}
+
+void piano_f2fs_esp_unmount(int mounted) {
+    esp_unmount(mounted);
 }
 
 static int sync_parent(const char *path) {
@@ -82,7 +127,10 @@ static int atomic_file(const char *path, const void *bytes, size_t size, mode_t 
     if (snprintf(temporary, sizeof(temporary), "%s.XXXXXX", path) >= (int)sizeof(temporary)) return -1;
     int fd = mkostemp(temporary, O_CLOEXEC);
     if (fd < 0) return -1;
-    int ret = fchmod(fd, mode) || write_all(fd, bytes, size) || fsync(fd);
+    int ret = 0;
+    if (fchmod(fd, mode) && errno != EPERM && errno != ENOTSUP) ret = -1;
+    if (!ret && write_all(fd, bytes, size)) ret = -1;
+    if (!ret && fsync(fd)) ret = -1;
     close(fd);
     if (!ret) ret = rename(temporary, path) || sync_parent(path);
     if (ret) unlink(temporary);
@@ -129,18 +177,22 @@ static int sibling_tool(const char *name, char source[PATH_BYTES]) {
 static int copy_f2fs_tool(const char *name, const char *target) {
     char source[PATH_BYTES];
     if (sibling_tool(name, source)) return -1;
-    if (strcmp(source, target) && copy_file(source, target, 0700)) return -1;
-    return label_file(target, "u:object_r:system_file:s0");
+    return strcmp(source, target) && copy_file(source, target, 0700) ? -1 : 0;
 }
 
 int piano_f2fs_install_early(void) {
-    if (secure_dir("/mnt/vendor/persist/sunuefi") || secure_dir(EARLY_DIR) ||
+    int mounted = 0;
+    if (esp_mount(&mounted) || early_dir(EARLY_ROOT) || early_dir(EARLY_DIR) ||
         secure_dir("/metadata/sunuefi") || copy_file("/proc/self/exe", EARLY_TOOL, 0700) ||
         copy_f2fs_tool("fsck.f2fs", EARLY_CHECK) || copy_f2fs_tool("resize.f2fs", EARLY_RESIZE) ||
-        label_file(EARLY_TOOL, "u:object_r:system_file:s0") ||
         atomic_file(EARLY_RC, RC_TEXT, sizeof(RC_TEXT) - 1, 0600) ||
         label_file("/metadata/sunuefi", "u:object_r:metadata_file:s0") ||
-        label_file(EARLY_RC, "u:object_r:metadata_file:s0")) return -1;
+        label_file(EARLY_RC, "u:object_r:metadata_file:s0")) {
+        esp_unmount(mounted);
+        return -1;
+    }
+    sync();
+    esp_unmount(mounted);
     puts("{\"operation\":\"f2fs-early-install\",\"installed\":true,\"writes_gpt\":false}");
     return 0;
 }
@@ -244,26 +296,38 @@ static int receipt_request(const char *json, size_t size, uint64_t expected, str
 }
 
 int piano_f2fs_prepare_grow(const char *mapper, const char *userdata, uint64_t expected) {
-    if (piano_f2fs_early_ready() || !regular_root_file(RECEIPT, -1)) return -1;
+    int mounted = 0;
+    if (esp_mount(&mounted) || piano_f2fs_early_ready() || !regular_root_file(RECEIPT, -1)) {
+        esp_unmount(mounted);
+        return -1;
+    }
     int fd = open(RECEIPT, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     char json[4096];
     ssize_t size = fd < 0 ? -1 : read(fd, json, sizeof(json));
     if (fd >= 0) close(fd);
-    if (size <= 0 || size == sizeof(json)) return -1;
+    if (size <= 0 || size == sizeof(json)) { esp_unmount(mounted); return -1; }
     struct grow_request request = { .magic = "SUNUEFI-GROWv2", .expected = expected };
-    if (receipt_request(json, (size_t)size, expected, &request)) return -1;
+    if (receipt_request(json, (size_t)size, expected, &request)) { esp_unmount(mounted); return -1; }
     fd = open("/proc/sys/kernel/random/boot_id", O_RDONLY | O_CLOEXEC);
     ssize_t n = fd < 0 ? -1 : read(fd, request.boot, 36);
     if (fd >= 0) close(fd);
     uint64_t blocks, section;
     /* The current mapper may still have the pre-GPT length until reboot. */
-    if (n != 36 || piano_f2fs_geometry(mapper, userdata, 0, request.uuid, &blocks, &section)) return -1;
-    if (expected < blocks * 4096 || expected % 4096) return -1;
+    if (n != 36 || piano_f2fs_geometry(mapper, userdata, 0, request.uuid, &blocks, &section)) {
+        esp_unmount(mounted);
+        return -1;
+    }
+    if (expected < blocks * 4096 || expected % 4096) { esp_unmount(mounted); return -1; }
     uint64_t target;
     if (piano_f2fs_grow_target(mapper, expected, &target) ||
-        (request.filesystem && request.filesystem != target)) return -1;
+        (request.filesystem && request.filesystem != target)) { esp_unmount(mounted); return -1; }
     request.filesystem = target;
-    if (atomic_file(EARLY_REQUEST, &request, sizeof(request), 0600)) return -1;
+    if (atomic_file(EARLY_REQUEST, &request, sizeof(request), 0600)) {
+        esp_unmount(mounted);
+        return -1;
+    }
+    sync();
+    esp_unmount(mounted);
     puts("{\"operation\":\"f2fs-grow\",\"status\":\"prepared\",\"offline\":true,\"reboot_required\":true}");
     return 0;
 }
@@ -352,7 +416,13 @@ static _Noreturn void reboot_android(void) {
 }
 
 int piano_f2fs_early_grow(void) {
-    if (access(EARLY_REQUEST, F_OK)) return errno == ENOENT ? 0 : 1;
+    int mounted = 0;
+    if (esp_mount(&mounted)) return 1;
+    if (access(EARLY_REQUEST, F_OK)) {
+        int missing = errno == ENOENT;
+        esp_unmount(mounted);
+        return missing ? 0 : 1;
+    }
     const size_t legacy_size = offsetof(struct grow_request, filesystem);
     if (getuid() || getppid() != 1 ||
         (!regular_root_file(EARLY_REQUEST, sizeof(struct grow_request)) &&

@@ -5,6 +5,8 @@
 #include <stdint.h>
 
 int piano_f2fs_install_early(void);
+int piano_f2fs_esp_mount(int *mounted);
+void piano_f2fs_esp_unmount(int mounted);
 int piano_f2fs_early_ready(void);
 int piano_f2fs_prepare_grow(const char *mapper, const char *userdata, uint64_t expected);
 int piano_f2fs_early_grow(void);

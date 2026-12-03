@@ -191,7 +191,13 @@ int piano_f2fs_layout_capacity(const char *mapper, uint64_t expected) {
 int main(int argc, char **argv) {
     if (argc >= 2 && (!strcmp(argv[1], "install-early") || !strcmp(argv[1], "early-status") || !strcmp(argv[1], "early-grow"))) {
         if (getuid()) return 1;
-        if (argc == 2 && !strcmp(argv[1], "early-status")) return piano_f2fs_early_ready() ? 1 : 0;
+        if (argc == 2 && !strcmp(argv[1], "early-status")) {
+            int mounted = 0;
+            if (piano_f2fs_esp_mount(&mounted)) return 1;
+            int ready = piano_f2fs_early_ready();
+            piano_f2fs_esp_unmount(mounted);
+            return ready ? 1 : 0;
+        }
         if (argc != 3 || strcmp(argv[2], "--execute") || !strcmp(argv[1], "early-status")) return 2;
         int result = !strcmp(argv[1], "install-early") ? piano_f2fs_install_early() : piano_f2fs_early_grow();
         if (result && !strcmp(argv[1], "install-early")) perror("Install early F2FS maintenance");
