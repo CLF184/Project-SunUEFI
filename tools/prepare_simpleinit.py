@@ -110,8 +110,8 @@ def prepare_defaults(root, si):
     existing = text[begin:end]
     if '#if defined(PIANO_PRODUCT_GUI_PUMP)' not in existing:
         product = '''#if defined(PIANO_PRODUCT_GUI_PUMP) && PIANO_PRODUCT_GUI_PUMP
-	fsvol_info *persist=fsvol_lookup_by_part_label("persist");
-	if(persist&&fsvol_open_volume(persist,&f)==0){
+	fsvol_info *esp=fsvol_lookup_by_part_label("sunuefi_esp");
+	if(esp&&fsvol_open_volume(esp,&f)==0){
 		fsh *directory=NULL;
 		if(fs_open(f,&directory,"sunuefi",FILE_FLAG_FOLDER|FILE_FLAG_CREATE|0700)==0){
 			fs_close(&directory);
