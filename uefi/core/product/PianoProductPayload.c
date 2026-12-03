@@ -202,14 +202,14 @@ EFI_STATUS PianoProductAcquireSimpleInit(PIANO_PRODUCT_PAYLOAD_VIEW *View,CONST 
   ZeroMem(View,sizeof(*View));
   if(mLoaned)return EFI_ALREADY_STARTED;
   mBootTarget=0;mAux=NULL;mAuxBytes=0;ZeroMem(mAuxSha,sizeof(mAuxSha));
-  PIANO_PRODUCT_PAYLOAD_VIEW Candidate={0};CONST VOID *Fdt=NULL;UINT64 Start=0,End=0;
+  PIANO_PRODUCT_PAYLOAD_VIEW Candidate={0};CONST VOID *Dtb=NULL;UINT64 Start=0,End=0;
   UINT32 Target=0;
-  EFI_STATUS Status=Resolve(&Candidate,&Fdt,&Start,&End,&Target);if(Status!=EFI_SUCCESS)return Status;
+  EFI_STATUS Status=Resolve(&Candidate,&Dtb,&Start,&End,&Target);if(Status!=EFI_SUCCESS)return Status;
   if(mGeneration==MAX_UINTN)return EFI_OUT_OF_RESOURCES;
-  Candidate.Lease=(VOID *)++mGeneration;mView=Candidate;mFdt=Fdt;mInitrdStart=Start;mInitrdEnd=End;mLoaned=TRUE;
+  Candidate.Lease=(VOID *)++mGeneration;mView=Candidate;mFdt=Dtb;mInitrdStart=Start;mInitrdEnd=End;mLoaned=TRUE;
   mBootTarget=Target;
   *View=mView;
-  if(Fdt!=NULL)*Fdt=mFdt;
+  if(Fdt!=NULL)*Fdt=Dtb;
   return EFI_SUCCESS;
 }
 EFI_STATUS PianoProductValidateSimpleInit(CONST PIANO_PRODUCT_PAYLOAD_VIEW *View) {

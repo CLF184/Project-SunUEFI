@@ -76,7 +76,10 @@ def _repositories(root):
                 continue
             child = relative + '/' + name.decode()
             locked = lock.get(child.removeprefix('upstream/'))
-            if not (root / child / '.git').exists():
+            checkout = root / child
+            populated = (checkout / '.git').exists() and any(
+                entry.name != '.git' for entry in checkout.iterdir())
+            if not populated:
                 if locked is not None:
                     raise ValueError('Required firmware dependency is missing; run ./build.sh sources: ' + child)
                 continue  # Upstream's optional test/fuzz repositories stay uninitialized.

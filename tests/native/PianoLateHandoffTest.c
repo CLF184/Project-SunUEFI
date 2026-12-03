@@ -122,7 +122,7 @@ static EFI_STATUS InitrdBuffer(VOID*C,CONST PIANO_LINUX_MEMORY_PROOF*P,CONST VOI
 static BOOLEAN ValidateEmbedded(EFI_HANDLE Image){return Image==Child&&EmbeddedPrepared;}
 static void Setup(void){
  fresh();
- if(scenario<42){
+ if(scenario!=42&&scenario!=43){
   if((scenario>=21&&scenario<50)||scenario==58||scenario==72)without_usb();assert(PianoProductOwnersInitialize(&Owners,&Config)==EFI_SUCCESS);
   Policy.RequestedCoreAction=(scenario==40||scenario==41)?PianoUsbServiceActionReboot:scenario>=24?PianoUsbServiceActionBoot:PianoUsbServiceActionContinue;
   if(scenario==40||scenario==41)assert(PianoProductOwnersRequestUiReboot(&Owners)==EFI_SUCCESS);

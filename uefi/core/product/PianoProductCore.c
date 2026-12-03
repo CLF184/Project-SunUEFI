@@ -357,8 +357,8 @@ STATIC BOOLEAN ValidateEmbeddedExit(EFI_HANDLE Image) {
 }
 STATIC EFI_STATUS ArmEmbeddedExit(EFI_HANDLE Image) {
   PIANO_LATE_HANDOFF_ENV Env={.Services=gBS,.SystemTable=gST,.ParentImage=Image,
-    .Owners=&mOwners,.BootServicesAlive=LateServicesAlive,.CheckMemory=LateMemoryUnavailable,
-    .ValidateMemory=LateValidateMemory,.FailStop=LateFailStop,.ValidateEmbedded=ValidateEmbeddedExit};
+    .Owners=&mOwners,.BootServicesAlive=LateServicesAlive,.CheckMemory=PianoProductMemoryCheck,
+    .ValidateMemory=PianoProductMemoryValidate,.FailStop=LateFailStop,.ValidateEmbedded=ValidateEmbeddedExit};
   EFI_STATUS Status=PianoLateHandoffInitialize(&mLateHandoff,&Env);
   if(Status==EFI_SUCCESS)Status=PianoLateHandoffArmEmbedded(&mLateHandoff,Image);
   DEBUG((DEBUG_WARN,"PIANO_AUXOS_EXIT_AUTH status=%r\n",Status));

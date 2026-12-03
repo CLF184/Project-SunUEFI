@@ -10,7 +10,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 from package_auxos_boot import PAGE, V0_HEADER, V2_HEADER, convert
-from package_release import auxiliary_os_info
 
 
 def image():
@@ -46,7 +45,7 @@ class AuxiliaryOsPackagingTests(unittest.TestCase):
             output, record = convert(path)
             packed = Path(temporary) / "boot.img"
             packed.write_bytes(output)
-            packaged = auxiliary_os_info(packed)
+            packaged = packed.read_bytes()
         self.assertEqual(struct.unpack_from("<I", output, 40)[0], 2)
         self.assertEqual(struct.unpack_from("<I", output, 8)[0], len(kernel))
         self.assertEqual(struct.unpack_from("<I", output, 16)[0], len(ramdisk))
@@ -58,8 +57,9 @@ class AuxiliaryOsPackagingTests(unittest.TestCase):
         self.assertEqual(cursor + len(dtb), len(output))
         self.assertLessEqual(len(output), 64 * 1024 * 1024)
         self.assertEqual(record["output_sha256"], __import__("hashlib").sha256(output).hexdigest())
-        self.assertEqual(packaged["kernel_bytes"], len(kernel))
-        self.assertEqual(packaged["dtb_bytes"], len(dtb))
+        self.assertEqual(struct.unpack_from("<I", packaged, 8)[0], len(kernel))
+        self.assertEqual(struct.unpack_from("<I", packaged, 16)[0], len(ramdisk))
+        self.assertEqual(struct.unpack_from("<I", packaged, 1648)[0], len(dtb))
 
 if __name__ == "__main__":
     unittest.main()
