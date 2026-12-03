@@ -231,8 +231,8 @@ UKI 内含内核、initramfs、DTB 和参数，systemd-stub 调用 Linux EFI stu
 
 [`config/simpleinit.static.uefi.cfg`](../../../config/simpleinit.static.uefi.cfg)
 原样内置在 SimpleInit 的 rootfs 中，先作为静态配置加载，再加载
-`persist/sunuefi/simpleinit.uefi.cfg` 中的用户设置。首次使用不需要复制
-任何文件：目录由固件创建，修改后的设置由 SimpleInit 自动保存。
+`sunuefi_esp/sunuefi/simpleinit.uefi.cfg` 中的用户设置。首次使用不需要复制
+任何文件：目录由固件在 ESP 上创建，修改后的设置由 SimpleInit 自动保存。
 静态配置里的默认值不会整份复制到用户文件。
 
 默认中文、横屏、DPI 600，开启动画；菜单显示后无操作五秒自动启动，
@@ -253,8 +253,9 @@ UKI 内含内核、initramfs、DTB 和参数，systemd-stub 调用 Linux EFI stu
 SimpleInit 设置与 UEFI 变量分开保存：
 
 ```text
+sunuefi_esp/sunuefi/simpleinit.uefi.cfg
+
 persist/sunuefi/
-├── simpleinit.uefi.cfg
 ├── nvram-a.bin
 └── nvram-b.bin
 ```
