@@ -54,6 +54,13 @@ class ProductBuilderTests(unittest.TestCase):
         self.assertIn('#define EARLY_DIR EARLY_ROOT "/storage"',early)
         self.assertNotIn('/mnt/vendor/persist/sunuefi',early)
 
+    def test_auxos_is_split_from_the_original_image_during_build(self):
+        self.assertEqual(product.AUX_OS_IMAGE,'vendor/auxos/AuxiliaryOS.img')
+        self.assertTrue((ROOT/product.AUX_OS_IMAGE).is_file())
+        self.assertFalse((ROOT/'vendor/auxos/AuxiliaryOS-test1-USB2-Role-tuning-LZMA.bin').exists())
+        source=(ROOT/'tools/prepare_product.py').read_text()
+        self.assertIn('compact_auxos(aux_source,compressor)',source)
+
     def test_product_bds_actual_source_has_logo_single_core_and_no_reboot_timer(self):
         source=(ROOT/'uefi/components/product-support/Library/ProductBootManagerLib/ProductBootManagerLib.c').read_text()
         self.assertIn('PianoProductDrawSplash(Gop,SplashAlive,&Report)',source)
