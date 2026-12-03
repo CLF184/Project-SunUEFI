@@ -35,6 +35,7 @@ PORTABLE = (
     'tests/unit/test_install_piano.py',
     'tests/unit/test_assemble_rootfs.py',
     'tests/unit/test_shared_products.py',
+    'tests/unit/test_package_auxos_boot.py',
     'tests/unit/test_ci_container.py',
 )
 CI_UNIT = (

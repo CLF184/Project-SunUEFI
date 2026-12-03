@@ -59,7 +59,8 @@ def stock_kernel(data):
 
 def build_selector(output):
     toolroot = Path(os.environ.get('SUNUEFI_TOOLCHAIN_ROOT', ROOT / 'build/host-tools/usr'))
-    cc, ld, objcopy, nm = (toolroot / 'bin' / name for name in ('clang', 'ld.lld', 'llvm-objcopy', 'llvm-nm'))
+    cc, ld, objcopy, nm, readelf = (toolroot / 'bin' / name for name in
+                                    ('clang', 'ld.lld', 'llvm-objcopy', 'llvm-nm', 'llvm-readelf'))
     environment = {**os.environ, 'LD_LIBRARY_PATH': str(toolroot / 'lib') +
                    (':' + os.environ['LD_LIBRARY_PATH'] if os.environ.get('LD_LIBRARY_PATH') else '')}
     inc = ROOT / 'upstream/Mu-Silicium/Mu_Basecore/MdePkg/Include'
@@ -83,6 +84,20 @@ def build_selector(output):
     subprocess.run([str(objcopy), '-O', 'binary', str(elf), str(binary)], check=True, env=environment)
     text = subprocess.check_output([str(nm), '-n', str(elf)], text=True, env=environment)
     labels = {row.split()[2]: int(row.split()[0], 16) for row in text.splitlines() if len(row.split()) == 3}
+    # The selector is copied as a flat binary to an arbitrary runtime address.
+    # Initialized writable data commonly contains absolute link-time pointers,
+    # which have no loader to relocate them and can blank the early menu.
+    sections = subprocess.check_output([str(readelf), '-SW', str(elf)], text=True, env=environment)
+    writable = []
+    for row in sections.splitlines():
+        match = re.match(r'\s*\[\s*\d+\]\s+(\S+)\s+(\S+)\s+'
+                         r'[0-9a-fA-F]+\s+[0-9a-fA-F]+\s+[0-9a-fA-F]+\s+'
+                         r'[0-9a-fA-F]+\s+([A-Z]+)\b', row)
+        if match and match.group(2) != 'NOBITS' and 'A' in match.group(3) and 'W' in match.group(3):
+            writable.append(match.group(1))
+    require(not writable, 'Early selector has initialized writable data: ' + ', '.join(writable))
+    relocations = subprocess.check_output([str(readelf), '-r', str(elf)], text=True, env=environment)
+    require('R_AARCH64_' not in relocations, 'Early selector has unresolved AArch64 relocations')
     # objcopy ends at the last file-backed data byte, which need not be an
     # instruction boundary (e.g. a compiler-emitted string). Include the
     # alignment gap before the private stack in the raw payload.
@@ -97,6 +112,22 @@ def build_selector(output):
     related = [*sources, ROOT / 'uefi/handoff/bootselect/BootSelect.h', ROOT / 'uefi/handoff/bootselect/BootRequest.h', ROOT / 'uefi/handoff/bootselect/EarlyTrace.h', ROOT / 'uefi/handoff/bootselect/EarlyKeys.h', ROOT / 'uefi/handoff/bootselect/BootSelect.ld',
                ROOT / 'uefi/components/product-support/Library/ProductBootManagerLib/ProductSplashAssets.h']
     return data, labels, {str(p.relative_to(ROOT)): digest(p.read_bytes()) for p in related}
+
+
+def check_app_payload(app):
+    if app[:16] == b'SUNUEFI-APPv1\0'.ljust(16, b'\0') and len(app) >= 64:
+        version, header, count = struct.unpack_from('<IIQ', app, 16)
+        require((version, header, count) == (1, 64, len(app) - 64) and
+                digest(app[64:]) == app[32:64].hex(), 'APPv1 digest/size differs')
+        return
+    require(app[:16] == b'SUNUEFI-APPv2\0'.ljust(16, b'\0') and len(app) >= 128, 'Missing APP payload')
+    version, header, app_bytes = struct.unpack_from('<IIQ', app, 16)
+    aux_offset, aux_bytes, aux_digest, aux_format, aux_flags = struct.unpack_from('<QQ32sII', app, 64)
+    require(version == 2 and header == 128 and app_bytes >= 4096 and
+            aux_format == 1 and aux_flags == 0 and aux_offset >= 128 + app_bytes and
+            aux_bytes >= 4096 and aux_offset + aux_bytes == len(app) and
+            digest(app[128:128 + app_bytes]) == app[32:64].hex() and
+            digest(app[aux_offset:]) == aux_digest.hex(), 'APPv2 digest/size differs')
 
 
 def selector_only(output):
@@ -117,9 +148,7 @@ def selector_only(output):
 
 def combine(original, selector, symbols, shim, fd, app):
     require(len(fd) == 0x300000 and len(shim) >= 64 and shim[56:60] == b'ARMd', 'Unexpected product FD/BootShim')
-    require(app[:16] == b'SUNUEFI-APPv1\0'.ljust(16, b'\0') and len(app) >= 64, 'Missing APPv1 payload')
-    version, header, count = struct.unpack_from('<IIQ', app, 16)
-    require((version, header, count) == (1, 64, len(app) - 64) and digest(app[64:]) == app[32:64].hex(), 'APPv1 digest/size differs')
+    check_app_payload(app)
     span = struct.unpack_from('<Q', original, 16)[0]
     request_offset = align(span)
     selector_offset = request_offset + 2*PAGE

@@ -1,0 +1,21 @@
+{
+  "format": "SUNUEFI-AUXv1",
+  "source_sha256": "50ef86ca374b765593b68fd990fd8a9ada5086675dd48ec870f66c2229404735",
+  "source_bytes": 100663296,
+  "kernel_bytes": 40211057,
+  "kernel_packed_bytes": 7826397,
+  "kernel_packed_sha256": "c0d96d742f08199221288c94b5983fec7e2c6cce9d11918e80c59f56497f1fa2",
+  "kernel_offset": 0,
+  "kernel_span": 40214528,
+  "kernel_address": 268468224,
+  "ramdisk_bytes": 374784,
+  "ramdisk_offset": 7831552,
+  "ramdisk_sha256": "8e0353195c42e35bdd9f9f4b217852158159998c498fc6201da0407d47d23985",
+  "dtb_bytes": 187964,
+  "dtb_offset": 8208384,
+  "dtb_sha256": "259084c9e516a67cfea83e06b62fe490857b09c351da5366b26219418a73879f",
+  "payload_bytes": 8396348,
+  "payload_sha256": "6b3915ab51a9392700928697d7640d0cabf70e71f5ad4344d16e99cdc42dd56e",
+  "compression": "EDK2-LZMA",
+  "full_auxiliaryos": true
+}

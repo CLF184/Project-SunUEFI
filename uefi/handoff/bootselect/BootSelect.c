@@ -244,7 +244,7 @@ int PianoBootSelectEntry(const PIANO_BOOT_SELECT_META *M, const void *Fdt, uint6
   if(R.StockRecovery) {
     Trace(4,Base,Address);
 #if defined(__aarch64__) && defined(PIANO_EARLY_CHOOSER)
-    return PianoEarlyChoose(Fdt,PIANO_SELECT_NORMAL)?PIANO_SELECT_RECOVERY:PIANO_SELECT_NORMAL;
+    return PianoEarlyChoose(Fdt,PIANO_SELECT_NORMAL);
 #else
     return PIANO_SELECT_NORMAL;
 #endif
@@ -259,7 +259,7 @@ int PianoBootSelectEntry(const PIANO_BOOT_SELECT_META *M, const void *Fdt, uint6
 #if defined(__aarch64__) && defined(PIANO_EARLY_CHOOSER)
   // This picker retains ABL's framebuffer and uses no EDK2 drivers. A choice
   // is local to this boot; neither NEXT page nor any partition is written.
-  Target = PianoEarlyChoose(Fdt, Target);
+  Target = PianoEarlyChoose(Fdt,Target);
 #endif
   return (int)Target;
 }

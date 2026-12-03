@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package the actual shared product FD and validated APPv1 into one image."""
+"""Package the actual shared product FD and validated APPv1/v2 into one image."""
 import argparse
 import gzip
 import hashlib
@@ -51,7 +51,19 @@ def main():
     if any(key in nodes.get('/chosen',{})for key in ('linux,initrd-start','linux,initrd-end','kaslr-seed','rng-seed')):raise ValueError('Stale packaged DT handoff')
     payload=(app/'app-payload.bin').read_bytes();raw=(app/'SimpleInit.efi').read_bytes()
     magic,version,header,app_bytes,digest=struct.unpack_from('<16sIIQ32s',payload)
-    if magic!=b'SUNUEFI-APPv1\0'.ljust(16,b'\0')or version!=1 or header!=64 or app_bytes!=len(raw)or payload[64:]!=raw or digest!=hashlib.sha256(raw).digest():raise ValueError('Product APPv1 payload mismatch')
+    if magic==b'SUNUEFI-APPv1\0'.ljust(16,b'\0'):
+        if version!=1 or header!=64 or app_bytes!=len(raw) or payload[64:]!=raw or digest!=hashlib.sha256(raw).digest():
+            raise ValueError('Product APPv1 payload mismatch')
+    elif magic==b'SUNUEFI-APPv2\0'.ljust(16,b'\0'):
+        if version!=2 or header!=128 or app_bytes!=len(raw) or payload[128:128+app_bytes]!=raw or \
+           digest!=hashlib.sha256(raw).digest():
+            raise ValueError('Product APPv2 SimpleInit mismatch')
+        aux_offset,aux_bytes,aux_digest,aux_format,aux_flags=struct.unpack_from('<QQ32sII',payload,64)
+        if aux_format!=1 or aux_flags!=0 or aux_offset<128+app_bytes or aux_bytes<4096 or \
+           aux_offset+aux_bytes!=len(payload) or aux_digest!=hashlib.sha256(payload[aux_offset:]).digest():
+            raise ValueError('Product APPv2 AuxOS mismatch')
+    else:
+        raise ValueError('Product APP envelope is invalid')
     kernel=out/'product-kernel.bin';kernel.write_bytes(gzip.compress(shim_bytes+fd_bytes,mtime=0)+dtb.read_bytes())
     image=out/'PianoUEFI-product.img'
     subprocess.run([sys.executable,str(ws/'Resources/Scripts/mkbootimg.py'),'--header_version',str(args.header_version),'--kernel',str(kernel),'--ramdisk',str(app/'app-payload.bin'),'-o',str(image)],check=True)

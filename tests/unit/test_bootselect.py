@@ -237,7 +237,9 @@ class BootSelectTests(unittest.TestCase):
         self.assertGreater(values['__image_end'], (out / 'bootselect.bin').stat().st_size)
         self.assertEqual((out / 'bootselect.bin').read_bytes()[values['bootselect_metadata']:values['bootselect_metadata'] + 128], b'\0' * 128)
         reloc = subprocess.check_output([tool('aarch64-linux-gnu-readelf'), '-r', out / 'bootselect.elf'], text=True)
-        self.assertIn('no relocations', reloc)
+        self.assertNotIn('R_AARCH64_', reloc)
+        sections = subprocess.check_output([tool('aarch64-linux-gnu-readelf'), '-SW', out / 'bootselect.elf'], text=True)
+        self.assertNotRegex(sections, r'(?m)^\s*\[\s*\d+\]\s+\.(?:data|got|sdata)(?:\.|\s)')
         disasm = subprocess.check_output([tool('aarch64-linux-gnu-objdump'), '-d', out / 'bootselect.elf'], text=True)
         self.assertIn('dc\tcvac', disasm)
         self.assertNotIn('ic\tivau', disasm)  # NORMAL never modifies executable code.
