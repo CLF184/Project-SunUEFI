@@ -49,9 +49,9 @@ static void init(const char *file){
 }
 int main(int argc,char **argv){
   assert(argc==2);init(argv[1]);PIANO_PRODUCT_PAYLOAD_VIEW v={0},other={0};
-  assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SUCCESS && v.Image==bank+IMAGE_DIRECT && v.Bytes==4096 && v.Lease);
+  CONST VOID *fdt=NULL;
+  assert(PianoProductAcquireSimpleInit(&v,&fdt)==EFI_SUCCESS && v.Image==bank+IMAGE_DIRECT && v.Bytes==4096 && v.Lease && fdt==bank);
   assert(PianoProductValidateSimpleInit(&v)==EFI_SUCCESS);
-  CONST VOID *fdt=NULL;assert(PianoProductPayloadGetFdt(&v,&fdt)==EFI_SUCCESS && fdt==bank);
   CONST VOID *aux=NULL;UINTN aux_bytes=0;CONST UINT8 *aux_sha=NULL;
   assert(PianoProductPayloadGetAuxOs(&v,&aux,&aux_bytes,&aux_sha)==EFI_NOT_FOUND);
   assert(PianoProductAcquireSimpleInit(&other,NULL)==EFI_ALREADY_STARTED && !other.Image && !other.Lease);
@@ -92,7 +92,7 @@ int main(int argc,char **argv){
   init(argv[1]);be(start_be,(UINTN)(bank+SECOND_BASE));be(end_be,(UINTN)(bank+SECOND_BASE+APP_TOTAL));
   assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SECURITY_VIOLATION);
   init(argv[1]);strcpy(regions[1].Name,"DXE_Heap_Upper");
-  assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SUCCESS);assert(PianoProductPayloadGetFdt(&v,&fdt)==EFI_SUCCESS&&fdt==bank);assert(PianoProductReleaseSimpleInit(&v)==EFI_SUCCESS);
+  assert(PianoProductAcquireSimpleInit(&v,&fdt)==EFI_SUCCESS && fdt==bank);assert(PianoProductReleaseSimpleInit(&v)==EFI_SUCCESS);
   init(argv[1]);strcpy(regions[1].Name,"DXE_Heap");regions[1].Length=8192;region_count=4;
   strcpy(regions[2].Name,"Piano_HWFence_Reserved");regions[2].Address=(UINTN)(bank+8192);regions[2].Length=4096;
   strcpy(regions[3].Name,"DXE_Heap_Upper");regions[3].Address=(UINTN)(bank+12288);regions[3].Length=4096;

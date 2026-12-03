@@ -9,10 +9,10 @@ typedef struct {
 } PIANO_PRODUCT_PAYLOAD_VIEW;
 // The product builder supplies the compiled trusted digest. All addresses
 // come from the actual BootShim handoff and bounded /chosen initrd range.
+// On success, Fdt receives the device tree from that same validation.
 EFI_STATUS PianoProductAcquireSimpleInit(PIANO_PRODUCT_PAYLOAD_VIEW *View,CONST VOID **Fdt OPTIONAL);
 EFI_STATUS PianoProductValidateSimpleInit(CONST PIANO_PRODUCT_PAYLOAD_VIEW *View);
 EFI_STATUS PianoProductReleaseSimpleInit(CONST PIANO_PRODUCT_PAYLOAD_VIEW *View);
-EFI_STATUS PianoProductPayloadGetFdt(CONST PIANO_PRODUCT_PAYLOAD_VIEW *View,CONST VOID **Fdt);
 EFI_STATUS PianoProductPayloadGetAuxOs(CONST PIANO_PRODUCT_PAYLOAD_VIEW *View,CONST VOID **Data,
   UINTN *Bytes,CONST UINT8 **Sha256);
 // Cached only from a successfully validated payload; 0 Android/default,
