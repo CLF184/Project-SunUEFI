@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// lwext4-backed persist. Only the boot-service variable store is writable.
+// Read-only lwext4 access to persist for the Bluetooth and RTC data.
 #include "PianoExt4.h"
 #include "PianoStorageIo.h"
 #include <Protocol/BlockIo.h>
@@ -99,16 +99,12 @@ STATIC EFI_STATUS FlushVolume(VOLUME *V){
   int R=ext4_cache_flush(V->Mount);if(R)return Status(R);
   return Barrier(V);
 }
-STATIC BOOLEAN NvPath(CONST CHAR8 *Path){
-  return !AsciiStrCmp(Path,"sunuefi")||!AsciiStrCmp(Path,"sunuefi/nvram-a.bin")||
-    !AsciiStrCmp(Path,"sunuefi/nvram-b.bin");
-}
 STATIC BOOLEAN WritablePath(VOLUME *V,CONST CHAR8 *Path){
-  return V->Writable&&NvPath(Path+AsciiStrLen(V->Mount));
+  (VOID)V;(VOID)Path;return FALSE;
 }
 STATIC BOOLEAN ReadablePath(VOLUME *V,CONST CHAR8 *Path){
   CONST CHAR8 *Name=Path+AsciiStrLen(V->Mount);
-  return !*Name||NvPath(Name)||!AsciiStrCmp(Name,"bluetooth/.bt_nv.bin")||!AsciiStrCmp(Name,"time/ats_2");
+  return !*Name||!AsciiStrCmp(Name,"bluetooth/.bt_nv.bin")||!AsciiStrCmp(Name,"time/ats_2");
 }
 STATIC EFI_STATUS Path(FILE_HANDLE *H,CONST CHAR16 *Name,CHAR8 Out[1024]){
   UINTN N=0;
@@ -243,13 +239,6 @@ STATIC EFI_STATUS EFIAPI Supported(EFI_DRIVER_BINDING_PROTOCOL *B,EFI_HANDLE Han
   if(S==EFI_SUCCESS)gBS->CloseProtocol(Handle,&gEfiDiskIoProtocolGuid,B->DriverBindingHandle,Handle);
   return S;
 }
-STATIC BOOLEAN CleanPersist(VOLUME *V){
-  struct ext4_sblock Super;
-  if(ReadDevice(&V->Dev,V->BlockBuffer,0,1))return FALSE;
-  CopyMem(&Super,V->BlockBuffer+EXT4_SUPERBLOCK_OFFSET,sizeof(Super));
-  return ext4_sb_check(&Super)&&to_le16(Super.state)==EXT4_SUPERBLOCK_STATE_VALID_FS&&
-    !ext4_sb_feature_incom(&Super,EXT4_FINCOM_RECOVER);
-}
 STATIC EFI_STATUS EFIAPI Start(EFI_DRIVER_BINDING_PROTOCOL *B,EFI_HANDLE Handle,EFI_DEVICE_PATH_PROTOCOL *Path){
   (VOID)Path;UINTN Slot=0;while(Slot<ARRAY_SIZE(mVolumes)&&mVolumes[Slot])++Slot;if(Slot==ARRAY_SIZE(mVolumes))return EFI_OUT_OF_RESOURCES;
   VOLUME *V=AllocateZeroPool(sizeof(*V));if(!V)return EFI_OUT_OF_RESOURCES;
@@ -258,13 +247,11 @@ STATIC EFI_STATUS EFIAPI Start(EFI_DRIVER_BINDING_PROTOCOL *B,EFI_HANDLE Handle,
     if(S!=EFI_SUCCESS)gBS->CloseProtocol(Handle,&gEfiDiskIoProtocolGuid,B->DriverBindingHandle,Handle);}
   if(S!=EFI_SUCCESS){FreePool(V);return S;}V->Handle=Handle;V->MediaId=V->Block->Media->MediaId;
   V->Signature=VOL_SIG;V->Sfs=(EFI_SIMPLE_FILE_SYSTEM_PROTOCOL){EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_REVISION,OpenVolume};
-  V->Writable=PianoStorageOpenPersist(Handle,&V->Storage)==EFI_SUCCESS && V->Storage.MediaId==V->MediaId;
+  V->Writable=FALSE;
   UINT32 Id=mVolumeId++;AsciiSPrint(V->Mount,sizeof(V->Mount),"/ext4-%u/",Id);AsciiSPrint(V->Device,sizeof(V->Device),"ext4-%u",Id);
   V->Iface=(struct ext4_blockdev_iface){.open=OpenDevice,.close=CloseDevice,.bread=ReadDevice,.bwrite=WriteDevice,
     .ph_bsize=4096,.ph_bcnt=V->Block->Media->LastBlock+1,.ph_bbuf=V->BlockBuffer,.p_user=V};
   V->Dev=(struct ext4_blockdev){.bdif=&V->Iface,.part_size=V->Iface.ph_bcnt*4096};
-  // Android owns recovery of a dirty persist filesystem.
-  V->Writable=V->Writable&&CleanPersist(V);
   int R=V->Failed?EIO:ext4_device_register(&V->Dev,V->Device);V->Registered=R==0;
   if(!R){R=ext4_mount(V->Device,V->Mount,!V->Writable);V->Mounted=R==0;}
   if(!R&&V->Dev.fs->read_only)V->Writable=FALSE;
@@ -281,7 +268,7 @@ STATIC EFI_STATUS EFIAPI Start(EFI_DRIVER_BINDING_PROTOCOL *B,EFI_HANDLE Handle,
   }
   mVolumes[Slot]=V;
   S=gBS->InstallMultipleProtocolInterfaces(&Handle,&gEfiSimpleFileSystemProtocolGuid,&V->Sfs,NULL);
-  DEBUG((DEBUG_WARN,"PIANO_EXT4_MOUNT status=%r writable=%u partition=persist path_prefix=sunuefi\n",S,V->Writable));
+  DEBUG((DEBUG_WARN,"PIANO_EXT4_MOUNT status=%r writable=%u partition=persist paths=bluetooth,time\n",S,V->Writable));
   if(S!=EFI_SUCCESS){
     int Cleanup=V->Journal?ext4_journal_stop(V->Mount):0;V->Journal=FALSE;
     if(!Cleanup)Cleanup=ext4_umount(V->Mount);

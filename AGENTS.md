@@ -94,7 +94,7 @@
 
 ## 3. 底线
 
-* 原厂 UFS 关键分区通过标准 Block I/O 保持代码级只读。SunUEFI Fastboot 只刷写独立的 `sunuefi_esp` 和 `sunuefi_root`。UEFI 变量只写 `persist/sunuefi/nvram-a.bin`、`persist/sunuefi/nvram-b.bin` 及必要的文件系统元数据。脏卷由 Android 恢复，UEFI 以只读方式挂载。
+* 原厂 UFS 关键分区通过标准 Block I/O 保持代码级只读。SunUEFI Fastboot 只刷写独立的 `sunuefi_esp` 和 `sunuefi_root`。UEFI 变量双副本、SimpleInit 配置和早期容量维护文件都位于 `sunuefi_esp`；persist 只读访问蓝牙地址与 RTC 偏移。
   关机充电有一项例外：Linux 仅在 USB 在线的关机路径中，将原厂 `charger` 分区偏移 `0x1000` 的小端 32 位 `power_off_mode` 设为 `1`，保留所有其他字节。
 * 启动 Linux、软件重启和关机前必须安全释放时钟、SMMU 和 USB 控制器，并完成 ExitBootServices。无法确认 DMA 已停止时保留资源并拒绝交接或复位，保留硬件电源键返回 Android 的路径。
 * 保留用户的 Android 数据、现有 Linux root 和已安装的游戏。除非明确要求，不重装、不重新分区、不重新复制。

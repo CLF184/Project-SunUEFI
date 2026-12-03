@@ -1,14 +1,27 @@
 #!/system/bin/sh
 # Uninstallation may restore only an intact wrapper belonging to this exact current ROM.
 MODPATH=${0%/*}
-rm -f /mnt/vendor/persist/sunuefi/storage/grow.pending \
-  /mnt/vendor/persist/sunuefi/storage/grow.attempt \
-  /mnt/vendor/persist/sunuefi/storage/grow.log \
-  /mnt/vendor/persist/sunuefi/storage/piano-resize-f2fs \
-  /mnt/vendor/persist/sunuefi/storage/fsck.f2fs \
-  /mnt/vendor/persist/sunuefi/storage/resize.f2fs \
-  /metadata/sunuefi/storage-early.rc
-rmdir /mnt/vendor/persist/sunuefi/storage /metadata/sunuefi 2>/dev/null || true
+esp=/mnt/vendor/sunuefi_esp
+mounted=false
+mkdir -p "$esp"
+if ! grep -q " $esp " /proc/mounts; then
+  if mount -t vfat -o rw,nosuid,nodev,uid=0,gid=0,fmask=0077,dmask=0077,context=u:object_r:system_file:s0 \
+      /dev/block/by-name/sunuefi_esp "$esp" 2>/dev/null; then
+    mounted=true
+  fi
+fi
+if grep -q " $esp " /proc/mounts; then
+  rm -f "$esp/sunuefi/storage/grow.pending" \
+    "$esp/sunuefi/storage/grow.attempt" \
+    "$esp/sunuefi/storage/grow.log" \
+    "$esp/sunuefi/storage/piano-resize-f2fs" \
+    "$esp/sunuefi/storage/fsck.f2fs" \
+    "$esp/sunuefi/storage/resize.f2fs"
+  rmdir "$esp/sunuefi/storage" "$esp/sunuefi" 2>/dev/null || true
+fi
+[ "$mounted" != true ] || umount "$esp" 2>/dev/null || true
+rm -f /metadata/sunuefi/storage-early.rc
+rmdir /metadata/sunuefi 2>/dev/null || true
 if [ -f "$MODPATH/installed-core.json" ]; then
   echo "已移除引导助手，BOOT 保持原样。"
   exit 0

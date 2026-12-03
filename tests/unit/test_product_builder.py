@@ -29,7 +29,7 @@ class ProductBuilderTests(unittest.TestCase):
         contract=validate(json.loads((ROOT/'config/piano-product.json').read_text()))
         backends=product.backend_status()
         self.assertEqual(set(contract['features']),set(backends))
-        self.assertEqual(backends['persistent_variables']['status'],'PERSIST_FILE_BOOT_SERVICES')
+        self.assertEqual(backends['persistent_variables']['status'],'ESP_FILE_BOOT_SERVICES')
         self.assertFalse(backends['persistent_variables']['runtime_nv_set_supported'])
         self.assertEqual(backends['ufs_blockio_read_write']['status'],'RESERVED_VOLUME_BACKEND_UNPROVISIONED')
         self.assertEqual(backends['ufs_blockio_read_write']['original_media'],'READ_ONLY')
@@ -41,6 +41,18 @@ class ProductBuilderTests(unittest.TestCase):
         self.assertFalse(backends['usb_host']['vbus_control'])
         self.assertEqual(backends['usb_device_fastboot']['current_download_limit_bytes'],64*1024*1024)
         self.assertEqual(backends['usb_device_fastboot']['target_download_limit_bytes'],1024*1024*1024)
+
+    def test_writable_runtime_state_is_bound_to_esp(self):
+        nv=(ROOT/'uefi/components/nv/PianoNvFile.c').read_text()
+        self.assertIn('L"sunuefi_esp"',nv)
+        self.assertNotIn('L"persist"',nv)
+        ext4=(ROOT/'uefi/components/ext4/PianoExt4.c').read_text()
+        self.assertIn('Read-only lwext4 access to persist',ext4)
+        self.assertIn('return FALSE;',ext4)
+        early=(ROOT/'tools/android/piano_f2fs_grow.c').read_text()
+        self.assertIn('#define EARLY_ROOT EARLY_MOUNT "/sunuefi"',early)
+        self.assertIn('#define EARLY_DIR EARLY_ROOT "/storage"',early)
+        self.assertNotIn('/mnt/vendor/persist/sunuefi',early)
 
     def test_product_bds_actual_source_has_logo_single_core_and_no_reboot_timer(self):
         source=(ROOT/'uefi/components/product-support/Library/ProductBootManagerLib/ProductBootManagerLib.c').read_text()

@@ -34,7 +34,7 @@ Linux 使用独立的 `sunuefi_esp`（FAT32 启动分区）和 `sunuefi_root`（
 | Y700 四代触屏 | NT36536 的单指菜单点击、滑动可用，见[驱动说明](devel/hardware/y700-touch.md) |
 | Piano 触屏、键盘、USB Host | 固件设置中的官方键盘输入已确认，触屏能读取数据帧。点按、触控板及 USB 主机还需设备操作确认。菜单保留音量键与电源键 |
 | UEFI Fastboot | 在菜单、固件设置和 Shell 中运行，提供日志、截图、读取、暂存、刷写和重启。已在启动分区验证 raw／sparse 写入与读回。命令见 [UEFI Fastboot](user/fastboot.md) |
-| EFI 变量 | 普通非易失变量保存在 `persist/sunuefi/` 的双副本文件中；退出 Boot Services 后不再写 UFS，见[变量保存](devel/boot/uefi-console.md#persist-中的-uefi-变量) |
+| EFI 变量 | 普通非易失变量保存在 `sunuefi_esp/sunuefi/` 的双副本文件中；persist 只保留蓝牙与 RTC 的只读数据，见[变量保存](devel/boot/uefi-console.md#esp-中的-uefi-变量) |
 | 标准 EFI 启动 | 按 UEFI 启动顺序选择系统。已通过 systemd-boot 启动 SteamOS 的独立内核、initramfs 和设备树，也能启动旧 UKI |
 
 ## Linux 与硬件

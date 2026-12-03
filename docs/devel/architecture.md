@@ -69,7 +69,12 @@ sunuefi_esp/
 │   ├── BOOT/BOOTAA64.EFI
 │   ├── systemd/systemd-bootaa64.efi
 │   └── Linux/linux-<release>.efi   # 内核、initramfs、DTB、启动参数
-└── loader/loader.conf
+├── loader/loader.conf
+└── sunuefi/
+    ├── simpleinit.uefi.cfg
+    ├── nvram-a.bin
+    ├── nvram-b.bin
+    └── storage/                     # 早期容量维护工具、请求和日志
 ```
 
 四个产品发行版共用上面的初装 ESP。systemd-boot 识别 `EFI/Linux/` 中

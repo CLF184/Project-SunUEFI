@@ -41,7 +41,7 @@ STATIC EFI_STATUS Volume(VOID){
   EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Filesystem=NULL;
   for(UINTN I=0;I<N;++I){EFI_PARTITION_INFO_PROTOCOL *P=NULL;EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *F=NULL;
     if(gBS->HandleProtocol(H[I],&gEfiPartitionInfoProtocolGuid,(VOID **)&P)==EFI_SUCCESS&&P&&P->Type==PARTITION_TYPE_GPT&&
-       !StrnCmp(P->Info.Gpt.PartitionName,L"persist",36)&&
+       !StrnCmp(P->Info.Gpt.PartitionName,L"sunuefi_esp",36)&&
        gBS->HandleProtocol(H[I],&gEfiSimpleFileSystemProtocolGuid,(VOID **)&F)==EFI_SUCCESS&&F){
       Filesystem=F;++Found;
     }
@@ -105,7 +105,7 @@ EFI_STATUS PianoNvFileStart(VOID){
   EFI_FILE_PROTOCOL *Root=NULL;
   S=mFs->OpenVolume(mFs,&Root);
   if(S!=EFI_SUCCESS)return S;
-  UINT8 Buffer[SIZE_OF_EFI_FILE_SYSTEM_INFO+sizeof(L"persist")];
+  UINT8 Buffer[SIZE_OF_EFI_FILE_SYSTEM_INFO+sizeof(L"sunuefi_esp")];
   UINTN Size=sizeof(Buffer);
   S=Root->GetInfo(Root,&gEfiFileSystemInfoGuid,&Size,Buffer);
   EFI_STATUS CloseStatus=Root->Close(Root);
@@ -117,7 +117,7 @@ EFI_STATUS PianoNvFileStart(VOID){
   S=gBS->InstallProtocolInterface(&mHandle,&mGuid,EFI_NATIVE_INTERFACE,&mProtocol);
   if(S!=EFI_SUCCESS){gBS->CloseEvent(mExit);mExit=NULL;return S;}
   mStarted=TRUE;mSavedChanges=mProtocol.Changes;
-  DEBUG((DEBUG_WARN,"PIANO_NV_FILE_START status=%r sequence=%lu backend=persist boot_services_only=1\n",S,mSequence));return S;
+  DEBUG((DEBUG_WARN,"PIANO_NV_FILE_START status=%r sequence=%lu backend=sunuefi_esp boot_services_only=1\n",S,mSequence));return S;
 }
 
 BOOLEAN PianoNvFileCanConsumeBootNext(UINT16 Number) {
