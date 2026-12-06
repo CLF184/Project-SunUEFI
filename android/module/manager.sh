@@ -20,12 +20,12 @@ esac
 
 # Look for an ARM64 EFI application on the read-only Linux ESP.
 piano_installed_linux() (
-  [ -b /dev/block/by-name/sunuefi_esp ] &&
-    [ -b /dev/block/by-name/sunuefi_root ] || exit 1
+  esp=$(piano_find_esp) || exit 1
+  [ -b "$esp" ] && [ -b /dev/block/by-name/sunuefi_root ] || exit 1
   dir=$(mktemp -d "$MODPATH/.esp-read.XXXXXX") || exit 2
   mounted=false
   trap '[ "$mounted" = false ] || umount "$dir"; rmdir "$dir"' EXIT
-  mount -t vfat -o ro,nosuid,nodev,noexec /dev/block/by-name/sunuefi_esp "$dir" 2>/dev/null || exit 2
+  mount -t vfat -o ro,nosuid,nodev,noexec "$esp" "$dir" 2>/dev/null || exit 2
   mounted=true
   piano_esp_linux_present "$dir"
 )

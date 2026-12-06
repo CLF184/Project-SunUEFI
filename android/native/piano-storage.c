@@ -185,6 +185,18 @@ static unsigned char *entry(struct gpt *g, unsigned i) {
 static const unsigned char *centry(const struct gpt *g, unsigned i) {
   return g->entries + (size_t)i * 128;
 }
+static unsigned find_type_unique(const struct gpt *g, const unsigned char *type) {
+  unsigned found = UINT32_MAX;
+  for (unsigned i = 0; i < count(g); i++) {
+    const unsigned char *e = centry(g, i);
+    if (zero(e, 16) || memcmp(e, type, 16))
+      continue;
+    if (found != UINT32_MAX)
+      return UINT32_MAX;
+    found = i;
+  }
+  return found;
+}
 static unsigned find(const struct gpt *g, const char *name) {
   unsigned result = UINT32_MAX;
   for (unsigned i = 0; i < count(g); i++)
@@ -503,12 +515,14 @@ static void make_plan(struct plan *p, unsigned op, unsigned gib,
   p->after = p->before;
   struct gpt *g = &p->after;
   p->esp_index = find(g, "sunuefi_esp");
+  if (p->esp_index == UINT32_MAX)
+    p->esp_index = find_type_unique(g, esp_type);
   p->root_index = find(g, "sunuefi_root");
   p->userdata_index = find(g, "userdata");
   need(p->userdata_index != UINT32_MAX, "找不到 Android userdata GPT 条目。");
   int pair = p->esp_index != UINT32_MAX && p->root_index != UINT32_MAX;
   need(pair || (p->esp_index == UINT32_MAX && p->root_index == UINT32_MAX),
-       "SunUEFI 分区不完整，不能自动修改。");
+       "找不到唯一的 LUN 0 EFI 分区，或 SunUEFI 分区不完整，不能自动修改。");
   if (pair)
     need(!memcmp(centry(g, p->esp_index), esp_type, 16) &&
              !memcmp(centry(g, p->root_index), root_type, 16),
@@ -1050,7 +1064,6 @@ static void apply(const struct plan *p, const char *backup) {
 static int project_open(const struct plan *p, unsigned index, int writing) {
   need(index == p->esp_index || index == p->root_index,
        "只能打开 SunUEFI 的 ESP 或 root 分区。");
-  const char *name = index == p->esp_index ? "sunuefi_esp" : "sunuefi_root";
   if (offline) {
     const char *kind = index == p->esp_index ? "esp" : "root";
     char path[PATH_MAX];
@@ -1065,16 +1078,11 @@ static int project_open(const struct plan *p, unsigned index, int writing) {
          "离线分区必须是容量与 GPT 一致的普通文件。");
     return fd;
   }
-  char alias[128], path[4096], sys[4096], text[64];
-  snprintf(alias, sizeof(alias), "/dev/block/by-name/%s", name);
-  need(realpath(alias, path) != NULL,
-       "项目分区节点尚未出现，需要正常重启后继续。");
   char expected[4096];
   need(snprintf(expected, sizeof(expected), "%s%u", disk_path, index + 1) <
            (int)sizeof(expected),
        "分区节点太长。");
-  need(!strcmp(path, expected), "项目分区节点不匹配当前 GPT。");
-  int fd = open(path, (writing ? O_RDWR : O_RDONLY) | O_CLOEXEC | O_NOFOLLOW);
+  int fd = open(expected, (writing ? O_RDWR : O_RDONLY) | O_CLOEXEC | O_NOFOLLOW);
   struct stat st;
   uint64_t bytes;
   need(fd >= 0 && !fstat(fd, &st) && S_ISBLK(st.st_mode) &&
@@ -1108,6 +1116,21 @@ static int project_open(const struct plan *p, unsigned index, int writing) {
   }
   fclose(f);
   return fd;
+}
+static void find_esp(void) {
+  int fd = disk_open(0);
+  struct gpt g;
+  read_gpt(fd, &g);
+  close(fd);
+  unsigned index = find_type_unique(&g, esp_type);
+  need(index != UINT32_MAX,
+       "找不到唯一的 LUN 0 EFI 分区，或存在多个候选。");
+  char device[4096];
+  need(snprintf(device, sizeof(device), "%s%u", disk_path, index + 1) <
+           (int)sizeof(device),
+       "分区节点过长。");
+  printf("{\"operation\":\"storage-find-esp\",\"partition\":%u,"
+         "\"device\":\"%s\"}\n", index + 1, device);
 }
 static void flash(const struct plan *p) {
   need(p->operation == FLASH, "计划不是镜像刷写。");
@@ -1229,6 +1252,11 @@ int main(int argc, char **argv) {
   if (!strcmp(argv[1], "sources")) {
     need(argc == 2, "Usage: sources");
     sources_status();
+    return 0;
+  }
+  if (!strcmp(argv[1], "find-esp")) {
+    need(argc == 2, "Usage: find-esp");
+    find_esp();
     return 0;
   }
   struct plan *p = calloc(1, sizeof(*p));

@@ -88,7 +88,7 @@ piano_check_payload || abort "Module is not ready; no partition was written."
 piano_current_identity install || abort "安装已退出，尚未写入 BOOT。"
 state=$(piano_partition_state /dev/block/by-name) || abort "Only one SunUEFI partition exists; review the layout manually."
 if [ "$state" = existing ]; then
-  ui_print "sunuefi_esp and sunuefi_root exist; skipping all resize/partition operations."
+  ui_print "SunUEFI ESP and sunuefi_root exist; skipping all resize/partition operations."
 else
   ui_print "No existing Linux ESP/root pair. Android and the UEFI menu remain available."
 fi

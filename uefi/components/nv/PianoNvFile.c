@@ -4,6 +4,7 @@
 #include "PianoNvFile.h"
 #include <Protocol/PianoNvFile.h>
 #include "PianoGpt.h"
+#include "PianoStorageIo.h"
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/PartitionInfo.h>
 #include <Guid/FileInfo.h>
@@ -36,12 +37,15 @@ STATIC UINT64 U64(CONST UINT8 *P){UINT64 V;CopyMem(&V,P,8);return V;}
 STATIC VOID W32(UINT8 *P,UINT32 V){CopyMem(P,&V,4);}
 STATIC VOID W64(UINT8 *P,UINT64 V){CopyMem(P,&V,8);}
 STATIC EFI_STATUS Volume(VOID){
+  PIANO_STORAGE_PARTITION Esp;
+  EFI_STATUS E=PianoStorageOpen(L"sunuefi_esp",&Esp);
+  if(E!=EFI_SUCCESS)return E;
   EFI_HANDLE *H=NULL;UINTN N=0,Found=0;EFI_STATUS S=gBS->LocateHandleBuffer(ByProtocol,&gEfiSimpleFileSystemProtocolGuid,NULL,&N,&H);
   if(S!=EFI_SUCCESS)return S;
   EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Filesystem=NULL;
   for(UINTN I=0;I<N;++I){EFI_PARTITION_INFO_PROTOCOL *P=NULL;EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *F=NULL;
     if(gBS->HandleProtocol(H[I],&gEfiPartitionInfoProtocolGuid,(VOID **)&P)==EFI_SUCCESS&&P&&P->Type==PARTITION_TYPE_GPT&&
-       !StrnCmp(P->Info.Gpt.PartitionName,L"sunuefi_esp",36)&&
+       CompareGuid(&P->Info.Gpt.UniquePartitionGUID,&Esp.PartitionGuid)&&
        gBS->HandleProtocol(H[I],&gEfiSimpleFileSystemProtocolGuid,(VOID **)&F)==EFI_SUCCESS&&F){
       Filesystem=F;++Found;
     }

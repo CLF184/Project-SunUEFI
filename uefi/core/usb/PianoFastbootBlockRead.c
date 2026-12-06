@@ -12,6 +12,8 @@
 #include <Library/DebugLib.h>
 STATIC PIANO_STORAGE_IO_TIMING mWriteTiming;
 STATIC VOID *mWriteTimingToken;
+STATIC EFI_GUID mEspGuid;
+STATIC BOOLEAN mEspFound;
 STATIC PIANO_STORAGE_IO_TIMING *TrackIo(VOID *Token){
   return PianoStorageSetIoTiming(Token && Token==mWriteTimingToken?&mWriteTiming:NULL);
 }
@@ -108,7 +110,14 @@ STATIC EFI_STATUS Ready(VOID *Context){
 STATIC EFI_STATUS Info(VOID *Context,CONST CHAR8 *Name,PIANO_FB_PARTITION_INFO *Out){
   (VOID)Context;if(Name==NULL || Out==NULL)return EFI_INVALID_PARAMETER;ZeroMem(Out,sizeof(*Out));
   if(!mReady)return EFI_NOT_READY;
-  PARTITION *Found=NULL;for(UINTN N=0;N<mCount;++N)if(!AsciiStrCmp(Name,mPartitions[N].Name)){
+  PARTITION *Found=NULL;
+#if defined(PIANO_UFS_PRODUCT_STORAGE) && PIANO_UFS_PRODUCT_STORAGE
+  BOOLEAN EspAlias=mEspFound&&!AsciiStrCmp(Name,"sunuefi_esp");
+#else
+  BOOLEAN EspAlias=FALSE;
+#endif
+  for(UINTN N=0;N<mCount;++N)if((EspAlias&&CompareGuid(&mPartitions[N].Gpt.UniquePartitionGUID,&mEspGuid))||
+    (!EspAlias&&!AsciiStrCmp(Name,mPartitions[N].Name))){
     if(Found!=NULL)return EFI_NO_MAPPING;
     Found=&mPartitions[N];
   }
@@ -152,7 +161,8 @@ STATIC EFI_STATUS Writable(CONST PIANO_FB_PARTITION_INFO *Info,PARTITION **Out,P
        AsciiStrnCmp(Info->Name,P->Name,sizeof(Info->Name)))return EFI_INVALID_PARAMETER;
     EFI_STATUS S=Current(P);if(S!=EFI_SUCCESS)return S;
     if(!P->Writable)return EFI_WRITE_PROTECTED;
-    S=PianoStorageOpen(P->Gpt.PartitionName,Storage);
+    S=PianoStorageOpen(mEspFound&&CompareGuid(&P->Gpt.UniquePartitionGUID,&mEspGuid)?
+      L"sunuefi_esp":P->Gpt.PartitionName,Storage);
     if(S!=EFI_SUCCESS)return S;
     if(Storage->Lun!=P->Lun||Storage->BlockBytes!=Info->BlockSize||Storage->MediaId!=P->MediaId||
        Storage->First!=P->Gpt.StartingLBA||Storage->Blocks!=P->Hd.PartitionSize||
@@ -226,6 +236,12 @@ STATIC CONST PIANO_FB_STORAGE mStorage={
 EFI_STATUS PianoFastbootBlockReadInit(VOID){
   if(mReady)return EFI_ALREADY_STARTED;
   mCount=0;ZeroMem(mPartitions,sizeof(mPartitions));
+#if defined(PIANO_UFS_PRODUCT_STORAGE) && PIANO_UFS_PRODUCT_STORAGE
+  PIANO_STORAGE_PARTITION Esp={0};
+  EFI_STATUS EspStatus=PianoStorageOpen(L"sunuefi_esp",&Esp);
+  mEspFound=EspStatus==EFI_SUCCESS;
+  if(mEspFound)mEspGuid=Esp.PartitionGuid;
+#endif
   EFI_HANDLE *Handles=NULL;UINTN Count=0;
   EFI_STATUS S=gBS->LocateHandleBuffer(ByProtocol,&gEfiBlockIoProtocolGuid,NULL,&Count,&Handles);
   if(S!=EFI_SUCCESS){if(Handles!=NULL)FreePool(Handles);return S;}
@@ -244,7 +260,8 @@ EFI_STATUS PianoFastbootBlockReadInit(VOID){
     PARTITION *P=&mPartitions[mCount++];P->Handle=Handles[N];P->Block=B;P->Gpt=I->Info.Gpt;
     P->Hd=Hd;P->Read=B->ReadBlocks;P->MediaReadOnly=B->Media->ReadOnly;
 #if defined(PIANO_UFS_PRODUCT_STORAGE) && PIANO_UFS_PRODUCT_STORAGE
-    P->Writable=!AsciiStrCmp(Name,"sunuefi_esp")||!AsciiStrCmp(Name,"sunuefi_root");
+    P->Writable=(EspStatus==EFI_SUCCESS&&CompareGuid(&I->Info.Gpt.UniquePartitionGUID,&Esp.PartitionGuid))||
+      !AsciiStrCmp(Name,"sunuefi_root");
 #endif
     P->IoAlign=B->Media->IoAlign;P->Token=(VOID *)mNextToken++;
     CopyMem(P->Name,Name,sizeof(P->Name));P->Bytes=(B->Media->LastBlock+1)*4096;P->MediaId=B->Media->MediaId;P->Lun=Lun;
@@ -258,5 +275,6 @@ VOID PianoFastbootBlockReadStop(VOID){
   mReady=FALSE;mCount=0;ZeroMem(mPartitions,sizeof(mPartitions));
 #if defined(PIANO_UFS_PRODUCT_STORAGE) && PIANO_UFS_PRODUCT_STORAGE
   mWriteTimingToken=NULL;
+  mEspFound=FALSE;ZeroMem(&mEspGuid,sizeof(mEspGuid));
 #endif
 }
