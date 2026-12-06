@@ -24,7 +24,7 @@ block_signature() {
 
 partition_json() {
   name=$1
-  path="/dev/block/by-name/$name"
+  path=${2:-/dev/block/by-name/$name}
   if [ ! -b "$path" ]; then
     printf '{"name":"%s","present":false}' "$name"
     return
@@ -47,10 +47,12 @@ partition_json() {
     "$name" "$resolved" "$bytes" "$filesystem" "$mounted"
 }
 
-esp=$(partition_json sunuefi_esp)
+esp_path=$(piano_find_esp 2>/dev/null || true)
+[ -n "$esp_path" ] || esp_path=/dev/block/by-name/sunuefi_esp
+esp=$(partition_json sunuefi_esp "$esp_path")
 root=$(partition_json sunuefi_root)
 present_esp=false; present_root=false
-[ ! -b /dev/block/by-name/sunuefi_esp ] || present_esp=true
+[ ! -b "$esp_path" ] || present_esp=true
 [ ! -b /dev/block/by-name/sunuefi_root ] || present_root=true
 case "$present_esp:$present_root" in
   true:true) layout=existing ;;

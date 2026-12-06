@@ -62,6 +62,7 @@ int main(void){
 #define MDEPKG_NDEBUG
 #include "'''+str(nv/'PianoNvFile.c')+'''"
 EFI_GUID gEfiFileInfoGuid;
+EFI_STATUS PianoStorageOpen(CONST CHAR16 *Name,PIANO_STORAGE_PARTITION *Partition){(VOID)Name;(VOID)Partition;return EFI_NOT_FOUND;}
 static EFI_STATUS OpenStatus;
 static UINTN Opens;
 VOID *EFIAPI AllocateZeroPool(UINTN Bytes){return calloc(1,Bytes);}
@@ -116,7 +117,7 @@ int main(void){
 }
 ''','-ffunction-sections','-fdata-sections','-Wl,--gc-sections',
     '-Wno-misleading-indentation','-I'+str(nv/'Include'),
-    '-I'+str(ROOT/'uefi/core/storage'))
+    '-I'+str(ROOT/'uefi/core/storage'),'-I'+str(ROOT/'uefi/components/ext4'))
  def test_actual_runtime_properties_keep_variable_reads(self):
   self.compile_and_run('''#include <assert.h>
 #undef NULL

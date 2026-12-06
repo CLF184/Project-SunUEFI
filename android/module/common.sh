@@ -26,9 +26,25 @@ piano_choose_boot_install() {
   ui_print "已选择只安装引导助手，可稍后在维护页安装引导。"
   return 1
 }
+piano_find_esp() {
+  piano_module=${MODPATH:-${MODDIR:-}}
+  piano_tool="$piano_module/bin/piano-storage"
+  if [ -x "$piano_tool" ]; then
+    piano_result=$("$piano_tool" find-esp 2>/dev/null) || return 1
+    piano_device=$(printf '%s\n' "$piano_result" |
+      sed -n 's/.*"device":"\([^"]*\)".*/\1/p')
+    case "$piano_device" in
+      /dev/block/sd[a-z][0-9]*) [ -b "$piano_device" ] && printf '%s\n' "$piano_device" && return 0 ;;
+    esac
+    return 1
+  fi
+  [ -b /dev/block/by-name/sunuefi_esp ] || return 1
+  readlink -f /dev/block/by-name/sunuefi_esp
+}
 piano_partition_state() {
   esp=0; root=0
   [ -e "$1/sunuefi_esp" ] && esp=1
+  [ -n "$(piano_find_esp 2>/dev/null || true)" ] && esp=1
   [ -e "$1/sunuefi_root" ] && root=1
   case "$esp:$root" in
     1:1) echo existing ;; 0:0) echo absent ;; *) echo incomplete; return 1 ;;
@@ -36,7 +52,7 @@ piano_partition_state() {
 }
 piano_linux_available() {
   [ "$(piano_partition_state /dev/block/by-name)" = existing ] || {
-    piano_fail "Linux requires an already installed sunuefi_esp and sunuefi_root pair."; return 1;
+    piano_fail "Linux requires an installed SunUEFI ESP and sunuefi_root pair."; return 1;
   }
 }
 piano_android_grow_ready() (

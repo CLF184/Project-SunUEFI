@@ -3,6 +3,7 @@
 #include <Protocol/PianoRawPartitionWrite.h>
 STATIC PIANO_STORAGE_PARTITION mFilePartitions[3];
 STATIC EFI_GUID mRawPartitionWriteGuid=PIANO_RAW_PARTITION_WRITE_GUID;
+STATIC CONST EFI_GUID mEspType={0xc12a7328,0xf81f,0x11d2,{0xba,0x4b,0x00,0xa0,0xc9,0x3e,0xc9,0x3b}};
 EFI_STATUS PianoStorageOpenPersist(EFI_HANDLE Handle, PIANO_STORAGE_PARTITION *P) {
   EFI_PARTITION_INFO_PROTOCOL *Info=NULL;
   EFI_STATUS Status=gBS->HandleProtocol(Handle,&gEfiPartitionInfoProtocolGuid,(VOID **)&Info);
@@ -151,7 +152,8 @@ EFI_STATUS PianoStorageOpen(CONST CHAR16 *Name,PIANO_STORAGE_PARTITION *P){
   for(UINTN I=0;I<Count;++I){
     EFI_PARTITION_INFO_PROTOCOL *Info=NULL;EFI_DEVICE_PATH_PROTOCOL *Path=NULL;EFI_BLOCK_IO_PROTOCOL *Block=NULL;
     if(gBS->HandleProtocol(Handles[I],&gEfiPartitionInfoProtocolGuid,(VOID **)&Info)!=EFI_SUCCESS||!Info||
-       Info->Type!=PARTITION_TYPE_GPT||StrnCmp(Info->Info.Gpt.PartitionName,Name,36))continue;
+       Info->Type!=PARTITION_TYPE_GPT||(Slot==1?CompareGuid(&Info->Info.Gpt.PartitionTypeGUID,&mEspType):
+       StrnCmp(Info->Info.Gpt.PartitionName,Name,36)))continue;
     if(gBS->HandleProtocol(Handles[I],&gEfiDevicePathProtocolGuid,(VOID **)&Path)!=EFI_SUCCESS||!Path||
        Path->Type!=HARDWARE_DEVICE_PATH||Path->SubType!=HW_VENDOR_DP||DevicePathNodeLength(Path)!=sizeof(VENDOR_DEVICE_PATH))continue;
     EFI_GUID Vendor={0xA8675600,0x87D0,0x4A29,{0x9B,0x40,0x60,0,0,0,0,1}};
@@ -159,6 +161,7 @@ EFI_STATUS PianoStorageOpen(CONST CHAR16 *Name,PIANO_STORAGE_PARTITION *P){
     UFS_DEVICE_PATH *U=(VOID *)((UINT8 *)Path+sizeof(VENDOR_DEVICE_PATH));
     if(U->Header.Type!=MESSAGING_DEVICE_PATH||U->Header.SubType!=MSG_UFS_DP||
        DevicePathNodeLength(&U->Header)!=sizeof(*U)||U->Pun||U->Lun>7)continue;
+    if(Slot==1&&U->Lun!=0)continue;
     HARDDRIVE_DEVICE_PATH *Hd=(VOID *)((UINT8 *)U+sizeof(*U));
     if(Hd->Header.Type!=MEDIA_DEVICE_PATH||Hd->Header.SubType!=MEDIA_HARDDRIVE_DP||
        DevicePathNodeLength(&Hd->Header)!=sizeof(*Hd)||Hd->MBRType!=MBR_TYPE_EFI_PARTITION_TABLE_HEADER||
