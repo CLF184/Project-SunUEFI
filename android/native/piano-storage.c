@@ -1079,6 +1079,7 @@ static int project_open(const struct plan *p, unsigned index, int writing) {
     return fd;
   }
   char expected[4096];
+  char sys[4096], text[64];
   need(snprintf(expected, sizeof(expected), "%s%u", disk_path, index + 1) <
            (int)sizeof(expected),
        "分区节点太长。");
