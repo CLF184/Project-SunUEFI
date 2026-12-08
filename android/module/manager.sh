@@ -88,6 +88,8 @@ case "$operation" in
   exec /system/bin/sh "$MODPATH/storage.sh" status ;;
  storage-select)
   exec /system/bin/sh "$MODPATH/storage-operations.sh" select "$target" "${3:-}" "${4:-}" ;;
+ auxos-install)
+  exec /system/bin/sh "$MODPATH/install-auxos.sh" "$target" "${3:-}" ;;
  storage-plan)
   case "$target" in flash|create|resize|delete|delete-return) ;; *) exit 2 ;; esac
   exec /system/bin/sh "$MODPATH/storage-operations.sh" plan "$target" "${3:-}" ;;

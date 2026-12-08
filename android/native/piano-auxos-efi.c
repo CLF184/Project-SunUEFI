@@ -40,8 +40,6 @@ static uint64_t le64(const unsigned char *p) { return le32(p) | (uint64_t)le32(p
 static uint32_t be32(const unsigned char *p) {
   return p[3] | (uint32_t)p[2] << 8 | (uint32_t)p[1] << 16 | (uint32_t)p[0] << 24;
 }
-static uint64_t be64(const unsigned char *p) { return be32(p + 4) | (uint64_t)be32(p) << 32; }
-static void put16(unsigned char *p, uint16_t v) { p[0] = (unsigned char)v; p[1] = (unsigned char)(v >> 8); }
 static void put32(unsigned char *p, uint32_t v) {
   p[0] = (unsigned char)v; p[1] = (unsigned char)(v >> 8);
   p[2] = (unsigned char)(v >> 16); p[3] = (unsigned char)(v >> 24);
@@ -132,7 +130,7 @@ static size_t last_section(const unsigned char *pe, size_t pe_bytes, size_t *sec
   size_t optional_size = (unsigned)le32(pe + coff + 16) & 0xffffu;
   size_t optional = coff + 20;
   require(sections > 0 && sections <= 96 && optional + optional_size <= pe_bytes, "unsupported PE layout");
-  require(le32(pe + optional) == 0x20b, "template is not PE32+");
+  require((le32(pe + optional) & 0xffffu) == 0x20b, "template is not PE32+");
   size_t section_align = le32(pe + optional + 32);
   size_t file_align = le32(pe + optional + 36);
   size_t image_offset = optional + 56;
@@ -221,7 +219,7 @@ static struct blob make_payload(const struct blob *image) {
   require(image->size >= 2048 && !memcmp(data, "ANDROID!", 8), "source is not an Android boot image");
   uint32_t kernel_size = le32(data + 8), kernel_addr = le32(data + 12);
   uint32_t ramdisk_size = le32(data + 16), ramdisk_addr = le32(data + 20);
-  uint32_t second_size = le32(data + 24), second_addr = le32(data + 28);
+  uint32_t second_size = le32(data + 24);
   uint32_t tags_addr = le32(data + 32), page = le32(data + 36);
   uint32_t version = le32(data + 40);
   require(version == 0 && second_size == 0 && page == PAGE, "only Android boot v0 page 2048 is supported");
@@ -241,7 +239,7 @@ static struct blob make_payload(const struct blob *image) {
   require(!memcmp(ramdisk, "070701", 6) || !memcmp(ramdisk, "070702", 6), "ramdisk is not a cpio archive");
   require(kernel.size >= 64 && (!memcmp(kernel.data + 56, "ARM\x64", 4) || !memcmp(kernel.data + 56, "ARMd", 4)),
           "kernel is not an AArch64 Image");
-  uint64_t kernel_offset = be64(kernel.data + 8), kernel_span = be64(kernel.data + 16);
+  uint64_t kernel_offset = le64(kernel.data + 8), kernel_span = le64(kernel.data + 16);
   require(kernel_offset % 4096 == 0 && kernel_span >= kernel.size && kernel_span <= 0x10000000u,
           "unsupported kernel placement");
   size_t ramdisk_offset = align(AUX_HEADER + kernel.size, AUX_ALIGN);

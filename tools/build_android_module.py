@@ -16,7 +16,7 @@ TESTS = ('lossless_roundtrip', 'current_source_guard', 'active_slot_guard',
          'payload_tamper_rejected', 'request_owned_wrapper_only', 'request_persistent_reselection_crc',
          'missing_request_stock_passthrough')
 DEVICE_PROOFS = ('device_passthrough_verified', 'request_handling_verified', 'standard_recovery_preserved')
-SOURCE_FILES = ('module.prop', 'common.sh', 'customize.sh', 'uninstall.sh', 'manager.sh', 'storage.sh', 'storage-operations.sh', 'service.sh',
+SOURCE_FILES = ('module.prop', 'common.sh', 'customize.sh', 'uninstall.sh', 'manager.sh', 'storage.sh', 'storage-operations.sh', 'service.sh', 'install-auxos.sh',
                 'native-interface.json', 'skip_mount', 'action.sh', 'initrc/storage.rc',
                 'webroot/index.html', 'webroot/style.css', 'webroot/main.js', 'webroot/sun.svg',
                 'META-INF/com/google/android/update-binary',
@@ -249,6 +249,14 @@ def package_installed(args):
                           policy['selector']['metadata_offset'])
     entries['bin/piano-boot-repack'] = native
     entries['bin/piano-boot-request'] = request
+    if getattr(args, 'auxos_tool', None):
+        data = read_file(args.auxos_tool)
+        arm64_executable(data)
+        entries['bin/piano-auxos-efi'] = data
+    if getattr(args, 'auxos_template', None):
+        template = read_file(args.auxos_template, 32 * 1024 * 1024)
+        require(len(template) >= 64 and template[:2] == b'MZ', 'AuxOsBoot template is not a PE image')
+        entries['auxos/AuxOsBootTemplate.efi'] = template
     for option, name in (('storage_tool', 'piano-storage'), ('resize_tool', 'piano-resize-f2fs')):
         path = getattr(args, option, None)
         if path:
@@ -373,6 +381,8 @@ def parser():
     result.add_argument('--f2fs-tools', type=Path, help='Static ARM64 F2FS check and keep-layout growth tools')
     result.add_argument('--resize-tool', type=Path, help='Static ARM64 online F2FS shrink helper')
     result.add_argument('--request-tool', type=Path)
+    result.add_argument('--auxos-tool', type=Path, help='Static ARM64 AuxOsBoot EFI converter')
+    result.add_argument('--auxos-template', type=Path, help='AuxOsBootTemplate.efi without a payload')
     result.add_argument('--selector', type=Path)
     result.add_argument('--selector-manifest', type=Path)
     result.add_argument('--native-tool', type=Path)

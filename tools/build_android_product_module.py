@@ -17,6 +17,7 @@ import zipfile
 
 from android import build_f2fs_tools as f2fs
 import build_android_module as module
+import build_auxos_efi_native as auxos_native
 import build_boot_repack as repack
 import build_boot_request as request
 import build_e2fs_tools as e2fs
@@ -159,6 +160,11 @@ def build(args):
     request_record = request.build(work / 'boot-request', 'aarch64', args.cc, sysroot)
     storage_record = storage.build(work / 'storage', 'aarch64', args.cc, sysroot)
     resize_record = resize.build(work / 'resize-f2fs', args.cc, sysroot, 'aarch64')
+    print('Building the static AuxOsBoot EFI converter.', flush=True)
+    auxos_binary, auxos_record = auxos_native.build(work / 'auxos-efi', 'aarch64', args.cc, sysroot)
+    auxos_template = args.product.resolve() / 'AuxOsBootTemplate.efi'
+    if not auxos_template.is_file():
+        raise ValueError('Product bundle is missing AuxOsBootTemplate.efi')
     print('Building static F2FS tools with layout-preserving expansion.', flush=True)
     f2fs_dir = work / 'f2fs-tools'
     f2fs_record = f2fs.build(f2fs_dir, sysroot, 'aarch64', args.jobs)
@@ -174,12 +180,14 @@ def build(args):
         '--native-manifest', str(policy_path), '--request-tool', str(work / 'boot-request/piano-boot-request'),
         '--storage-tool', str(work / 'storage/piano-storage'),
         '--resize-tool', str(work / 'resize-f2fs/piano-resize-f2fs'),
+        '--auxos-tool', str(auxos_binary), '--auxos-template', str(auxos_template),
         '--e2fs-tools', str(e2fs_dir), '--f2fs-tools', str(f2fs_dir), '--output', str(pending_zip)])
     result = module.package(package_args)
     records = {'schema_version': 1, 'artifact_kind': 'android-product-module', 'generic_core': True,
                'same_product': product, 'selector': selector, 'sysroot': sysroot_record,
                'boot_repack': native, 'boot_request': request_record, 'storage': storage_record,
-               'resize_f2fs': resize_record, 'e2fsprogs': e2fs_record, 'f2fs_tools': f2fs_record,
+               'resize_f2fs': resize_record, 'auxos_efi': auxos_record,
+               'e2fsprogs': e2fs_record, 'f2fs_tools': f2fs_record,
                'module_sources': {name: sha(ROOT / 'android/module' / name)
                                   for name in module.SOURCE_FILES},
                'device_operation_performed': False,
@@ -191,7 +199,8 @@ def build(args):
         if archive.testzip() is not None:
             raise ValueError('Module ZIP readback failed')
         for name in ('piano-boot-repack', 'piano-boot-request', 'piano-storage',
-                     'piano-resize-f2fs', 'e2fsck', 'resize2fs', 'fsck.f2fs', 'resize.f2fs'):
+                     'piano-resize-f2fs', 'piano-auxos-efi',
+                     'e2fsck', 'resize2fs', 'fsck.f2fs', 'resize.f2fs'):
             module.arm64_executable(archive.read('bin/' + name))
         for name in ('fd.bin', 'app.bin', 'shim.bin'):
             if archive.read('payload/' + name) != payloads[name]:
