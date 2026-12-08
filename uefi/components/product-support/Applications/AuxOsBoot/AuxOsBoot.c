@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// Standalone AuxOS loader. The AuxiliaryOS payload is appended to this PE by
+// tools/build_auxos_efi.py; the application never reads another ESP file.
+#include <Uefi.h>
+#include <Guid/Fdt.h>
+#include <Protocol/LoadedImage.h>
+#include <Library/UefiBootServicesTableLib.h>
+#include <Library/UefiApplicationEntryPoint.h>
+#include <Library/MemoryAllocationLib.h>
+#include <Library/CacheMaintenanceLib.h>
+#include <Library/BaseCryptLib.h>
+#include <Library/BaseLib.h>
+#include <Library/BaseMemoryLib.h>
+#include <Library/DebugLib.h>
+#include <Library/FdtLib.h>
+#include <Library/MemoryMapLib.h>
+#include <Library/PianoProductExitLib.h>
+#include "PianoPanelSelection.h"
+#include "PianoProductBootObjects.h"
+
+#pragma pack(1)
+typedef struct {
+  UINT8 Magic[16];UINT32 Version,HeaderBytes;
+  UINT64 KernelBytes,KernelPackedBytes,RamdiskOffset,RamdiskBytes,DtbOffset,DtbBytes;
+  UINT64 KernelOffset,KernelSpan;
+  UINT32 KernelAddress,RamdiskAddress,TagsAddress,PageSize;
+  UINT8 KernelSha[32],PackedSha[32],RamdiskSha[32],DtbSha[32],SourceSha[32];
+  CHAR8 Cmdline[1536],ExtraCmdline[512];
+} PIANO_AUX_PAYLOAD;
+#pragma pack()
+
+#define RAW_KERNEL 0xA8000000ULL
+#define RAW_DTB 0xB0000000ULL
+#define RAW_INITRD 0xB0200000ULL
+#define RAW_INITRD_MAX 0x1000000U
+#define RAW_DTB_MAX 0x200000U
+STATIC CONST UINT8 mPayloadMagic[16]={'S','U','N','U','E','F','I','-','A','U','X','v','1',0,0,0};
+
+STATIC BOOLEAN Overlap(UINT64 A,UINT64 N,UINT64 B,UINT64 M){
+  return A>MAX_UINT64-N||B>MAX_UINT64-M||(A<B+M&&B<A+N);
+}
+// The same fixed Kernel reservation used by the resident product. The map
+// lookup keeps the loader from treating arbitrary RAM as the reserved window.
+STATIC BOOLEAN Destination(CONST EFI_LOADED_IMAGE_PROTOCOL *L,UINT64 A,UINTN N){
+  if(!N||A>MAX_UINT64-N||Overlap(A,N,(UINTN)L->ImageBase,(UINTN)L->ImageSize))return FALSE;
+  EFI_MEMORY_REGION_DESCRIPTOR *Map=NULL;UINT8 Count=0;GetMemoryMap(&Map,&Count);
+  if(Map==NULL)return FALSE;
+  for(UINTN I=0;I<Count;++I)if(!AsciiStrCmp(Map[I].Name,"Kernel")&&Map[I].Address==RAW_KERNEL&&
+    Map[I].Length==0x10000000&&Map[I].MemoryType==EfiReservedMemoryType&&
+    Map[I].ResourceType==EFI_RESOURCE_SYSTEM_MEMORY&&Map[I].ArmAttributes==WRITE_BACK_XN&&
+    A>=Map[I].Address&&A-Map[I].Address<Map[I].Length&&N<=Map[I].Length-(A-Map[I].Address))return TRUE;
+  return FALSE;
+}
+// AuxOS ships a placeholder memory node. Keep its device/reserved-memory
+// topology and replace only /memory/reg with the validated current boot map.
+STATIC EFI_STATUS AuxMemory(CONST VOID *Fdt,VOID *Tree,UINT64 Kernel,UINT64 KernelBytes,
+  UINTN DtbBytes,UINT64 InitrdBytes){
+  CONST VOID *Trees[]={Fdt,Tree};
+  for(UINTN I=0;I<ARRAY_SIZE(Trees);++I){
+    INT32 Bytes;
+    CONST VOID *AddressCells=FdtGetProp(Trees[I],0,"#address-cells",&Bytes);
+    if(!AddressCells||Bytes!=4||ReadUnaligned32(AddressCells)!=SwapBytes32(2))return EFI_UNSUPPORTED;
+    CONST VOID *SizeCells=FdtGetProp(Trees[I],0,"#size-cells",&Bytes);
+    if(!SizeCells||Bytes!=4||ReadUnaligned32(SizeCells)!=SwapBytes32(2))return EFI_UNSUPPORTED;
+  }
+  INT32 Source=FdtPathOffset(Fdt,"/memory"),Target=FdtPathOffset(Tree,"/memory"),Bytes;
+  if(Source<0||Target<0)return EFI_NOT_FOUND;
+  CONST UINT8 *Reg=FdtGetProp(Fdt,Source,"reg",&Bytes);
+  if(!Reg||Bytes<=0||Bytes%16)return EFI_COMPROMISED_DATA;
+  CONST UINT64 Starts[]={Kernel,RAW_DTB,RAW_INITRD};
+  CONST UINT64 Sizes[]={KernelBytes,DtbBytes,InitrdBytes};
+  UINTN Covered=0;
+  for(INT32 Offset=0;Offset<Bytes;Offset+=16){
+    UINT64 Base=SwapBytes64(ReadUnaligned64((CONST UINT64 *)(Reg+Offset)));
+    UINT64 Length=SwapBytes64(ReadUnaligned64((CONST UINT64 *)(Reg+Offset+8)));
+    if(Length>MAX_UINT64-Base)return EFI_COMPROMISED_DATA;
+    for(UINTN I=0;I<ARRAY_SIZE(Starts);++I){
+      if(Starts[I]>=Base&&Starts[I]-Base<Length&&Sizes[I]<=Length-(Starts[I]-Base))Covered|=(UINTN)1<<I;
+    }
+  }
+  if(Covered!=((UINTN)1<<ARRAY_SIZE(Starts))-1)return EFI_NOT_READY;
+  if(FdtSetProp(Tree,Target,"reg",Reg,(UINT32)Bytes))return EFI_COMPROMISED_DATA;
+  return EFI_SUCCESS;
+}
+STATIC BOOLEAN ValidHeader(CONST UINT8 *Aux,UINTN Available,PIANO_AUX_PAYLOAD *H){
+  if(Available<sizeof(*H))return FALSE;
+  CopyMem(H,Aux,sizeof(*H));
+  if(CompareMem(H->Magic,mPayloadMagic,sizeof(mPayloadMagic))||H->Version!=2||H->HeaderBytes!=0x1000||
+     H->KernelBytes<64||H->KernelBytes>0x4000000||H->KernelPackedBytes!=H->KernelBytes||
+     H->PageSize!=2048||H->KernelOffset%4096||H->KernelSpan<H->KernelBytes||H->KernelSpan>RAW_DTB-RAW_KERNEL||
+     H->RamdiskBytes==0||H->RamdiskBytes>RAW_INITRD_MAX||H->DtbBytes<40||H->DtbBytes>RAW_DTB_MAX-0x10000||
+     H->RamdiskOffset%4096||H->DtbOffset%4096||H->RamdiskOffset>Available||
+     H->KernelBytes>Available-H->HeaderBytes||H->RamdiskBytes>Available-H->RamdiskOffset||
+     H->DtbBytes>Available-H->DtbOffset||H->Cmdline[1535]||H->ExtraCmdline[511])return FALSE;
+  return TRUE;
+}
+// Scan the loaded PE image from the end. The appended payload is the last
+// copy; the smaller magic constant in .data fails the full header checks.
+STATIC CONST UINT8 *FindPayload(CONST UINT8 *Base,UINTN Size,PIANO_AUX_PAYLOAD *Header){
+  if(Size<sizeof(*Header))return NULL;
+  for(UINTN Pos=Size-sizeof(*Header);;--Pos){
+    if(!CompareMem(Base+Pos,mPayloadMagic,sizeof(mPayloadMagic))&&
+       ValidHeader(Base+Pos,Size-Pos,Header))return Base+Pos;
+    if(Pos==0)break;
+  }
+  return NULL;
+}
+STATIC EFI_STATUS FindSystemFdt(CONST VOID **Fdt){
+  if(gST->NumberOfTableEntries>1024||(gST->NumberOfTableEntries&&!gST->ConfigurationTable))return EFI_COMPROMISED_DATA;
+  CONST VOID *Tree=NULL;
+  for(UINTN I=0;I<gST->NumberOfTableEntries;++I){
+    if(!CompareMem(&gST->ConfigurationTable[I].VendorGuid,&gFdtTableGuid,sizeof(EFI_GUID))){
+      if(Tree)return EFI_COMPROMISED_DATA;Tree=gST->ConfigurationTable[I].VendorTable;
+    }
+  }
+  if(!Tree||((UINTN)Tree&7)||FdtCheckHeader(Tree)||FdtTotalSize(Tree)<40||FdtTotalSize(Tree)>0x200000)
+    return EFI_NOT_READY;
+  *Fdt=Tree;return EFI_SUCCESS;
+}
+STATIC BOOLEAN BootAlive(VOID){return gST!=NULL&&gST->BootServices==gBS;}
+STATIC VOID __attribute__((naked,noreturn)) RawEnter(UINT64 Tree,UINT64 Entry){
+  __asm__ volatile("mov x4, x1\nmsr daifset, #15\nmsr cntv_ctl_el0, xzr\nmrs x9, sctlr_el1\n"
+    "mov x10, #5\nbic x9, x9, x10\ndsb sy\nmsr sctlr_el1, x9\nisb\nic iallu\ndsb sy\nisb\n"
+    "mov x1, xzr\nmov x2, xzr\nmov x3, xzr\nbr x4\n");
+}
+STATIC EFI_STATUS GetMapKey(UINTN *Key){
+  EFI_MEMORY_DESCRIPTOR *Map=NULL;UINTN Size=0,DescriptorSize=0;UINT32 Version=0;
+  EFI_STATUS Status=gBS->GetMemoryMap(&Size,NULL,Key,&DescriptorSize,&Version);
+  if(Status!=EFI_BUFFER_TOO_SMALL||DescriptorSize==0||DescriptorSize>MAX_UINTN/16)return EFI_COMPROMISED_DATA;
+  Map=AllocatePool(Size+16*DescriptorSize);if(Map==NULL)return EFI_OUT_OF_RESOURCES;
+  Size+=16*DescriptorSize;
+  Status=gBS->GetMemoryMap(&Size,Map,Key,&DescriptorSize,&Version);
+  FreePool(Map);
+  return Status;
+}
+EFI_STATUS EFIAPI AuxOsBootEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *SystemTable){
+  EFI_LOADED_IMAGE_PROTOCOL *Loaded=NULL;
+  EFI_STATUS Status=gBS->HandleProtocol(Image,&gEfiLoadedImageProtocolGuid,(VOID **)&Loaded);
+  if(Status!=EFI_SUCCESS||Loaded==NULL||Loaded->ImageBase==NULL||Loaded->ImageSize==0)return EFI_INVALID_PARAMETER;
+  PIANO_AUX_PAYLOAD H;
+  CONST UINT8 *Aux=FindPayload(Loaded->ImageBase,Loaded->ImageSize,&H);
+  if(Aux==NULL)return EFI_COMPROMISED_DATA;
+  CONST VOID *Fdt=NULL;
+  Status=FindSystemFdt(&Fdt);if(Status!=EFI_SUCCESS)return Status;
+  CONST UINT8 *Kernel=Aux+H.HeaderBytes;
+  CONST UINT8 *Ramdisk=Aux+H.RamdiskOffset;
+  CONST UINT8 *Dtb=Aux+H.DtbOffset;
+  // The packager records each segment's SHA-256 in the appended header.
+  // Compare it before touching the reserved kernel window.
+  UINT8 Sha[32];
+  if(!Sha256HashAll(Kernel,(UINTN)H.KernelBytes,Sha)||CompareMem(Sha,H.KernelSha,32)||
+     !Sha256HashAll(Ramdisk,(UINTN)H.RamdiskBytes,Sha)||CompareMem(Sha,H.RamdiskSha,32)||
+     !Sha256HashAll(Dtb,(UINTN)H.DtbBytes,Sha)||CompareMem(Sha,H.DtbSha,32))
+    return EFI_SECURITY_VIOLATION;
+  UINT64 Address=RAW_KERNEL+H.KernelOffset;
+  UINTN Capacity=(UINTN)H.DtbBytes+0x10000;
+  UINTN FdtBytes=FdtTotalSize(Fdt);
+  if(!Destination(Loaded,Address,H.KernelSpan)||!Destination(Loaded,RAW_DTB,Capacity)||
+     !Destination(Loaded,RAW_INITRD,(UINTN)H.RamdiskBytes)||
+     Overlap(Address,H.KernelSpan,(UINT64)(UINTN)Fdt,FdtBytes)||
+     Overlap(RAW_DTB,Capacity,(UINT64)(UINTN)Fdt,FdtBytes)||
+     Overlap(RAW_INITRD,H.RamdiskBytes,(UINT64)(UINTN)Fdt,FdtBytes)||
+     Overlap(Address,H.KernelSpan,RAW_DTB,Capacity)||Overlap(Address,H.KernelSpan,RAW_INITRD,H.RamdiskBytes)||
+     Overlap(RAW_DTB,Capacity,RAW_INITRD,H.RamdiskBytes))return EFI_ACCESS_DENIED;
+  CopyMem((VOID *)(UINTN)Address,Kernel,(UINTN)H.KernelBytes);
+  if(H.KernelSpan>H.KernelBytes)ZeroMem((VOID *)(UINTN)(Address+H.KernelBytes),(UINTN)(H.KernelSpan-H.KernelBytes));
+  CopyMem((VOID *)(UINTN)RAW_INITRD,Ramdisk,(UINTN)H.RamdiskBytes);
+  VOID *Tree=(VOID *)(UINTN)RAW_DTB;
+  if(FdtOpenInto(Dtb,Tree,(INT32)Capacity))return EFI_COMPROMISED_DATA;
+  if(FdtPathOffset(Tree,"/cpus")<0||FdtPathOffset(Tree,"/reserved-memory")<0||
+     FdtPathOffset(Tree,"/__fixups__")>=0)return EFI_COMPROMISED_DATA;
+  Status=AuxMemory(Fdt,Tree,Address,H.KernelSpan,Capacity,H.RamdiskBytes);
+  if(Status!=EFI_SUCCESS)return Status;
+  Status=PianoPanelSelectDtb(Tree,Capacity);if(Status!=EFI_SUCCESS)return Status;
+  (VOID)PianoProductBootObjectsReemit(BootAlive);
+  Status=PianoProductBootObjectsApplyGunyah(Tree,Capacity);if(Status!=EFI_SUCCESS)return Status;
+  INT32 Chosen=FdtPathOffset(Tree,"/chosen");if(Chosen<0)return EFI_COMPROMISED_DATA;
+  UINT64 Start=SwapBytes64(RAW_INITRD),End=SwapBytes64(RAW_INITRD+H.RamdiskBytes);
+  CHAR8 Cmdline[1537];ZeroMem(Cmdline,sizeof(Cmdline));
+  UINTN CmdLen=AsciiStrnLenS(H.Cmdline,sizeof(H.Cmdline));
+  UINTN ExtraLen=AsciiStrnLenS(H.ExtraCmdline,sizeof(H.ExtraCmdline));
+  if(CmdLen+ExtraLen>=sizeof(Cmdline))return EFI_COMPROMISED_DATA;
+  CopyMem(Cmdline,H.Cmdline,CmdLen);CopyMem(Cmdline+CmdLen,H.ExtraCmdline,ExtraLen);
+  if(FdtSetProp(Tree,Chosen,"linux,initrd-start",&Start,sizeof(Start))||
+     FdtSetProp(Tree,Chosen,"linux,initrd-end",&End,sizeof(End))||
+     FdtSetProp(Tree,Chosen,"bootargs",Cmdline,(INT32)AsciiStrLen(Cmdline)+1))return EFI_COMPROMISED_DATA;
+  STATIC CONST CHAR8 *Drop[]={"kaslr-seed","rng-seed","linux,uefi-system-table","linux,uefi-mmap-start",
+    "linux,uefi-mmap-size","linux,uefi-mmap-desc-size","linux,uefi-mmap-desc-ver"};
+  for(UINTN I=0;I<ARRAY_SIZE(Drop);++I){INT32 D=FdtDelProp(Tree,Chosen,Drop[I]);if(D&&D!=-1)return EFI_COMPROMISED_DATA;}
+  if(FdtPack(Tree))return EFI_COMPROMISED_DATA;
+  WriteBackInvalidateDataCacheRange((VOID *)(UINTN)Address,(UINTN)H.KernelSpan);
+  WriteBackInvalidateDataCacheRange(Tree,Capacity);
+  WriteBackInvalidateDataCacheRange((VOID *)(UINTN)RAW_INITRD,(UINTN)H.RamdiskBytes);
+  // Retire product owners before the final map key. The first key is expected
+  // to become stale when the proxy closes UFS/USB/display/input.
+  UINTN Key=0;
+  Status=GetMapKey(&Key);if(Status!=EFI_SUCCESS)return Status;
+  Status=PianoProductBeforeExitBootServices(Image,Loaded,TPL_APPLICATION,Key,Key,FALSE);
+  if(Status!=EFI_SUCCESS)return Status;
+  EFI_STATUS Exit=gBS->ExitBootServices(Image,Key);
+  BOOLEAN Stale=FALSE;
+  if(Exit==EFI_INVALID_PARAMETER){
+    Status=GetMapKey(&Key);if(Status!=EFI_SUCCESS)return Status;
+    Status=PianoProductBeforeExitBootServices(Image,Loaded,TPL_APPLICATION,Key,Key,FALSE);
+    if(Status!=EFI_SUCCESS)return Status;
+    Exit=gBS->ExitBootServices(Image,Key);Stale=TRUE;
+  }
+  Status=PianoProductExitBootServicesResult(Exit,Stale);
+  if(Status!=EFI_SUCCESS)return Status;
+  RawEnter(RAW_DTB,Address);
+  return EFI_ABORTED;
+}

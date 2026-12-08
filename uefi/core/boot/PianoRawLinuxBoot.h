@@ -20,11 +20,3 @@ BOOLEAN PianoRawLinuxPrepared(CONST PIANO_RAW_LINUX_REPORT *,CONST PIANO_PRODUCT
 // Called only after LateHandoffArmRaw accepts the prepared report. Uses the
 // standard EBS call (including its product hook), then never returns on success.
 EFI_STATUS PianoRawLinuxEnter(CONST PIANO_RAW_LINUX_REPORT *);
-// Prepare the full AuxiliaryOS payload read from the ESP. Runs after the owner
-// ledger is retired, decompresses the LZMA kernel, and produces the same raw
-// linux report consumed by LateHandoffArmRaw. AuxSha256 is the build-time pin;
-// there is no fallback to a different payload or a caller-provided readiness
-// boolean.
-EFI_STATUS PianoRawLinuxPrepareAuxOs(PIANO_PRODUCT_OWNERS *,EFI_HANDLE CoreImage,EFI_HANDLE ExitImage,
-  CONST VOID *Fdt,CONST VOID *Aux,UINTN AuxBytes,CONST UINT8 *AuxSha256,
-  CONST PIANO_RAW_LINUX_REPORT **);

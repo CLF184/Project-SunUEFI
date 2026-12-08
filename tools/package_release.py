@@ -778,13 +778,13 @@ def package(args):
     esp_files.update({'/EFI/systemd/systemd-bootaa64.efi': work / 'systemd-bootaa64.efi',
                  '/EFI/BOOT/BOOTAA64.EFI': work / 'systemd-bootaa64.efi',
                  '/loader/loader.conf': loader_config})
-    if getattr(args, 'auxos', None):
-        auxos = Path(args.auxos).absolute()
-        require(auxos.is_file() and not auxos.is_symlink(), 'AuxOS payload must be a regular file')
-        require(4096 <= auxos.stat().st_size <= 64 * MIB, 'Invalid AuxOS payload size')
-        if getattr(args, 'auxos_sha256', None):
-            require(sha(auxos) == args.auxos_sha256, 'AuxOS payload hash mismatch')
-        esp_files['/EFI/AuxiliaryOS/auxos.bin'] = auxos
+    if getattr(args, 'auxos_efi', None):
+        auxos_efi = Path(args.auxos_efi).absolute()
+        require(auxos_efi.is_file() and not auxos_efi.is_symlink(), 'AuxOsBoot EFI must be a regular file')
+        require(4096 <= auxos_efi.stat().st_size <= 256 * MIB, 'Invalid AuxOsBoot EFI size')
+        if getattr(args, 'auxos_efi_sha256', None):
+            require(sha(auxos_efi) == args.auxos_efi_sha256, 'AuxOsBoot EFI hash mismatch')
+        esp_files['/EFI/AuxiliaryOS/AuxOsBoot.efi'] = auxos_efi
     for path in esp_files.values():
         os.utime(path, (max(args.epoch, 315532800),) * 2)  # FAT dates start in 1980.
     esp = output / 'esp.img'
@@ -827,8 +827,8 @@ def package(args):
               'partitions': {'esp': {'partlabel': 'sunuefi_esp', 'label': 'SUNUEFI_ESP', 'sector_bytes': 4096, 'capacity_bytes': esp.stat().st_size},
                              'root': {'partlabel': 'sunuefi_root', 'label': args.root_selector.split('=', 1)[1], 'capacity_bytes': args.root_size_mib * MIB if build_root else None}},
               'esp_files': list(esp_files),
-              'auxos': {'path': '/EFI/AuxiliaryOS/auxos.bin', 'bytes': Path(args.auxos).stat().st_size,
-                        'sha256': sha(Path(args.auxos))} if getattr(args, 'auxos', None) else None,
+              'auxos_efi': {'path': '/EFI/AuxiliaryOS/AuxOsBoot.efi', 'bytes': Path(args.auxos_efi).stat().st_size,
+                            'sha256': sha(Path(args.auxos_efi))} if getattr(args, 'auxos_efi', None) else None,
               'metadata': {'archive': 'numeric uid/gid, modes, symlinks, hardlinks, xattrs and ACLs; mtime normalized except /usr/lib/clock-epoch' if build_archive else None,
                            'ext4': 'all inode uid/gid/mode/mtime and source xattrs/ACLs checked; ctime normalized; sparse source allocation not preserved' if build_root else None},
               'files': {}}
@@ -870,9 +870,9 @@ def parser():
                     help='ARM64 systemd EFI stub (default: from rootfs)')
     ap.add_argument('--systemd-boot', type=Path,
                     help='ARM64 systemd-boot EFI application (default: from rootfs)')
-    ap.add_argument('--auxos', type=Path,
-                    help='SUNUEFI-AUXv1 payload copied to /EFI/AuxiliaryOS/auxos.bin')
-    ap.add_argument('--auxos-sha256')
+    ap.add_argument('--auxos-efi', type=Path,
+                    help='AuxOsBoot.efi copied to /EFI/AuxiliaryOS/AuxOsBoot.efi')
+    ap.add_argument('--auxos-efi-sha256')
     ap.add_argument('--ukify', type=Path, default=Path('/usr/lib/systemd/ukify'),
                     help='systemd ukify build tool')
     ap.add_argument('--root-selector', default='LABEL=PIANOROOT')

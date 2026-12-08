@@ -35,6 +35,10 @@ def main():
     identity=inspect_simpleinit(root/'build/simpleinit-product-edk2',app,True)
     if identity!=prepared['simpleinit'] or identity!=json.loads((app/'build-ok.json').read_text()):raise ValueError('Product application identity changed')
     core=ws/'Build/pianoProductPkg/DEBUG_CLANGPDB/AARCH64/pianoProductPkg/Applications/ProductCore/ProductCore'
+    auxos_app=ws/'Build/pianoProductPkg/DEBUG_CLANGPDB/AARCH64/pianoProductPkg/Applications/AuxOsBoot/AuxOsBoot/OUTPUT/AuxOsBoot.efi'
+    if not auxos_app.is_file() or auxos_app.stat().st_size>0x4000000:
+        raise ValueError('AuxOsBoot template is missing or too large')
+    shutil.copyfile(auxos_app, out/'AuxOsBootTemplate.efi')
     core_make=(core/'GNUmakefile').read_text()
     if 'PianoProductPumpLib/PianoProductPumpLib/OUTPUT/PianoProductPumpLib.lib' not in core_make:raise ValueError('Product core linked the wrong Pump library')
     dxe_make=ws/'Build/pianoProductPkg/DEBUG_CLANGPDB/AARCH64/MdeModulePkg/Core/Dxe/DxeMain/GNUmakefile'
@@ -73,7 +77,7 @@ def main():
     result={**prepared,'build_id':build['build_id'],'build_inputs':build['inputs'],'android_header_version':args.header_version,
         'status':'INCOMPLETE_NOT_RELEASE','not_release_reasons':[name+': '+entry['status']for name,entry in prepared['backends'].items()],
         'single_image_entry_compatibility':'same bytes; all entry-specific physical boot/recovery/fastboot_boot validation pending',
-        'files':{path.name:{'bytes':path.stat().st_size,'sha256':sha(path)}for path in (image,fd,shim,kernel)},
+        'files':{path.name:{'bytes':path.stat().st_size,'sha256':sha(path)}for path in (image,fd,shim,kernel,out/'AuxOsBootTemplate.efi')},
         'core_application_sha256':sha(core/'OUTPUT/PianoProductCore.efi'),'device_boot_performed':False,'os_boot_performed':False}
     (out/'manifest.json').write_text(json.dumps(result,indent=2)+'\n')
     print(json.dumps({'artifact':str(image),'sha256':sha(image),'bytes':image.stat().st_size,'status':result['status'],'device_boot_performed':False},indent=2))

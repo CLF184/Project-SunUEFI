@@ -50,7 +50,6 @@ typedef struct {
   PIANO_FASTBOOT_DOWNLOAD_BLOB Adapter;PIANO_LAUNCH_BLOB Blob;VOID *Token,*Loan;
   CONST VOID *View;PIANO_BOOT_IMAGE Parsed;PIANO_RAW_LINUX_REPORT Report;
   CONST PIANO_PRODUCT_OWNERS *Owners;PIANO_PRODUCT_OWNERS_REPORT Clean;PIANO_PRODUCT_OWNERS_CONFIG Config;
-  BOOLEAN AuxOsMode;CONST VOID *AuxOsPayload;UINTN AuxOsBytes;
 } RAW_STATE;
 STATIC RAW_STATE mRaw;
 STATIC BOOLEAN Live(VOID);
@@ -222,9 +221,6 @@ BOOLEAN PianoRawLinuxPrepared(CONST PIANO_RAW_LINUX_REPORT *R,CONST PIANO_PRODUC
  if(!(R==&mRaw.Report&&mRaw.Prepared&&O==mRaw.Owners&&Image==mRaw.Image&&SameImage()&&SameExitImage()&&Clean(O)&&
    R->Image==mRaw.Image&&R->Identity==mRaw.Identity&&R->ExitImage==mRaw.ExitImage&&R->ExitIdentity==mRaw.ExitIdentity&&
    !CompareMem(&O->Report,&mRaw.Clean,sizeof(mRaw.Clean))&&!CompareMem(&O->Config,&mRaw.Config,sizeof(mRaw.Config))))return FALSE;
- if(mRaw.AuxOsMode)
-   return mRaw.AuxOsPayload!=NULL&&mRaw.AuxOsBytes!=0&&
-     (CONST VOID *)mRaw.Token==mRaw.AuxOsPayload&&(CONST VOID *)R->Token==mRaw.AuxOsPayload;
  return mRaw.Adapter.Taken&&!mRaw.Adapter.Consumed&&!mRaw.Adapter.Retained&&!mRaw.Adapter.ReleaseAttempted&&
   mRaw.Adapter.ActiveLoan==mRaw.Loan&&mRaw.Token==&mRaw.Adapter&&mRaw.Adapter.Owned==mRaw.View;
 }
@@ -250,136 +246,4 @@ EFI_STATUS PianoRawLinuxEnter(CONST PIANO_RAW_LINUX_REPORT *R){
  }
  return E;
 }
-// AuxOS ships a placeholder memory node. Keep its device/reserved-memory
-// topology and replace only /memory/reg with the validated current boot map.
-STATIC EFI_STATUS AuxOsMemory(CONST VOID *Fdt,VOID *Tree,UINT64 Kernel,UINT64 KernelBytes,
-  UINTN DtbBytes,UINT64 InitrdBytes) {
-  CONST VOID *Trees[]={Fdt,Tree};
-  for(UINTN I=0;I<ARRAY_SIZE(Trees);++I) {
-    INT32 Bytes;
-    CONST VOID *AddressCells=FdtGetProp(Trees[I],0,"#address-cells",&Bytes);
-    if(!AddressCells || Bytes!=4 || ReadUnaligned32(AddressCells)!=SwapBytes32(2))return EFI_UNSUPPORTED;
-    CONST VOID *SizeCells=FdtGetProp(Trees[I],0,"#size-cells",&Bytes);
-    if(!SizeCells || Bytes!=4 || ReadUnaligned32(SizeCells)!=SwapBytes32(2))return EFI_UNSUPPORTED;
-  }
 
-  INT32 Source=FdtPathOffset(Fdt,"/memory"),Target=FdtPathOffset(Tree,"/memory"),Bytes;
-  if(Source<0 || Target<0)return EFI_NOT_FOUND;
-  CONST UINT8 *Reg=FdtGetProp(Fdt,Source,"reg",&Bytes);
-  if(!Reg || Bytes<=0 || Bytes%16)return EFI_COMPROMISED_DATA;
-  CONST UINT64 Starts[]={Kernel,RAW_DTB,RAW_INITRD};
-  CONST UINT64 Sizes[]={KernelBytes,DtbBytes,InitrdBytes};
-  UINTN Covered=0;
-  for(INT32 Offset=0;Offset<Bytes;Offset+=16) {
-    UINT64 Base=SwapBytes64(ReadUnaligned64((CONST UINT64 *)(Reg+Offset)));
-    UINT64 Length=SwapBytes64(ReadUnaligned64((CONST UINT64 *)(Reg+Offset+8)));
-    if(Length>MAX_UINT64-Base)return EFI_COMPROMISED_DATA;
-    for(UINTN I=0;I<ARRAY_SIZE(Starts);++I) {
-      if(Starts[I]>=Base && Starts[I]-Base<Length && Sizes[I]<=Length-(Starts[I]-Base))Covered|=(UINTN)1<<I;
-    }
-  }
-  if(Covered!=((UINTN)1<<ARRAY_SIZE(Starts))-1)return EFI_NOT_READY;
-  if(FdtSetProp(Tree,Target,"reg",Reg,(UINT32)Bytes))return EFI_COMPROMISED_DATA;
-  DEBUG((DEBUG_WARN,"PIANO_AUXOS_MEMORY runtime_ranges=%u\n",(UINT32)Bytes/16));
-  return EFI_SUCCESS;
-}
-
-EFI_STATUS PianoRawLinuxPrepareAuxOs(PIANO_PRODUCT_OWNERS *O,EFI_HANDLE Image,EFI_HANDLE ExitImage,
-  CONST VOID *Fdt,CONST VOID *Aux,UINTN AuxBytes,CONST UINT8 *AuxSha256,
-  CONST PIANO_RAW_LINUX_REPORT **Out) {
-  if(Out==NULL)return EFI_INVALID_PARAMETER;*Out=NULL;
-  if(O==NULL || Image==NULL || ExitImage==NULL || Fdt==NULL || Aux==NULL || AuxBytes<sizeof(PIANO_EMBEDDED_AUX) ||
-     AuxSha256==NULL)return EFI_INVALID_PARAMETER;
-  if(!Live() || mRaw.Prepared || mRaw.AuxOsMode || !SameImage())return EFI_ACCESS_DENIED;
-  if(!Clean(O))return EFI_ACCESS_DENIED;
-  UINT64 El;__asm__ volatile("mrs %0, CurrentEL":"=r"(El));if(El!=4)return EFI_UNSUPPORTED;
-  STATIC CONST UINT8 Magic[16]="SUNUEFI-AUXv1";
-  PIANO_EMBEDDED_AUX H;CopyMem(&H,Aux,sizeof(H));
-  if(CompareMem(H.Magic,Magic,sizeof(Magic)) || H.Version!=1 || H.HeaderBytes!=0x1000 ||
-     H.KernelBytes<64 || H.KernelBytes>0x4000000 || H.KernelPackedBytes<13 ||
-     H.PageSize!=2048 || H.KernelOffset%4096 || H.KernelSpan<H.KernelBytes || H.KernelSpan>RAW_DTB-RAW_KERNEL ||
-     H.RamdiskBytes==0 || H.RamdiskBytes>RAW_INITRD_MAX || H.DtbBytes<40 || H.DtbBytes>RAW_DTB_MAX-0x10000 ||
-     H.RamdiskOffset%4096 || H.DtbOffset%4096 || H.RamdiskOffset>AuxBytes ||
-     H.KernelPackedBytes>AuxBytes-H.HeaderBytes || H.RamdiskBytes>AuxBytes-H.RamdiskOffset ||
-     H.DtbBytes>AuxBytes-H.DtbOffset || H.Cmdline[1535] || H.ExtraCmdline[511])return EFI_COMPROMISED_DATA;
-  UINT8 FullSha[32];
-  if(!Sha256HashAll(Aux,AuxBytes,FullSha) || CompareMem(FullSha,AuxSha256,32))return EFI_SECURITY_VIOLATION;
-  EFI_LOADED_IMAGE_PROTOCOL *ExitLoaded=NULL;
-  EFI_STATUS E=gBS->HandleProtocol(ExitImage,&gEfiLoadedImageProtocolGuid,(VOID **)&ExitLoaded);
-  if(!Live())return EFI_ABORTED;
-  if(E!=EFI_SUCCESS)return E;
-  if(ExitLoaded==NULL || ExitLoaded->Revision<EFI_LOADED_IMAGE_PROTOCOL_REVISION ||
-     ExitLoaded->ImageBase==NULL || !ExitLoaded->ImageSize ||
-     ExitLoaded->ImageSize>MAX_UINTN-(UINTN)ExitLoaded->ImageBase ||
-     ExitLoaded->SystemTable!=mRaw.SystemTable || ExitLoaded->ImageCodeType!=EfiLoaderCode ||
-     ExitLoaded->ImageDataType!=EfiLoaderData)return EFI_COMPROMISED_DATA;
-  CONST UINT8 *Packed=(CONST UINT8 *)Aux+H.HeaderBytes;
-  CONST UINT8 *Ramdisk=(CONST UINT8 *)Aux+H.RamdiskOffset;
-  CONST UINT8 *Dtb=(CONST UINT8 *)Aux+H.DtbOffset;
-  UINT8 Sha[32];
-  if(!Sha256HashAll(Packed,(UINTN)H.KernelPackedBytes,Sha) || CompareMem(Sha,H.PackedSha,32) ||
-     !Sha256HashAll(Ramdisk,(UINTN)H.RamdiskBytes,Sha) || CompareMem(Sha,H.RamdiskSha,32) ||
-     !Sha256HashAll(Dtb,(UINTN)H.DtbBytes,Sha) || CompareMem(Sha,H.DtbSha,32))return EFI_SECURITY_VIOLATION;
-  UINT64 Address=RAW_KERNEL+H.KernelOffset;
-  UINTN Capacity=(UINTN)H.DtbBytes+0x10000;
-  UINTN SourceTree=(UINTN)Fdt,SourceTreeBytes=FdtTotalSize(Fdt);
-  if(!Destination(Address,H.KernelSpan) || !Destination(RAW_DTB,Capacity) ||
-     !Destination(RAW_INITRD,(UINTN)H.RamdiskBytes) ||
-     Overlap(Address,H.KernelSpan,SourceTree,SourceTreeBytes) ||
-     Overlap(RAW_DTB,Capacity,SourceTree,SourceTreeBytes) ||
-     Overlap(RAW_INITRD,H.RamdiskBytes,SourceTree,SourceTreeBytes) ||
-     Overlap(Address,H.KernelSpan,RAW_DTB,Capacity) || Overlap(Address,H.KernelSpan,RAW_INITRD,H.RamdiskBytes) ||
-     Overlap(RAW_DTB,Capacity,RAW_INITRD,H.RamdiskBytes))return EFI_ACCESS_DENIED;
-  UINT32 Decoded=0,ScratchBytes=0;
-  E=LzmaUefiDecompressGetInfo(Packed,(UINT32)H.KernelPackedBytes,&Decoded,&ScratchBytes);
-  if(E!=EFI_SUCCESS || Decoded!=H.KernelBytes || ScratchBytes==0 || ScratchBytes>0x100000)return EFI_COMPROMISED_DATA;
-  (VOID)PianoProductBootLogMessage(L"正在解压 AuxOS",L"LZMA 内核正在写入保留内存",EFI_SUCCESS,FALSE);
-  VOID *Scratch=AllocatePool(ScratchBytes);if(Scratch==NULL)return EFI_OUT_OF_RESOURCES;
-  E=LzmaUefiDecompress(Packed,(UINTN)H.KernelPackedBytes,(VOID *)(UINTN)Address,Scratch);
-  FreePool(Scratch);if(E!=EFI_SUCCESS)return E;
-  if(!Sha256HashAll((VOID *)(UINTN)Address,(UINTN)H.KernelBytes,Sha) || CompareMem(Sha,H.KernelSha,32))
-    return EFI_SECURITY_VIOLATION;
-  if(H.KernelSpan>H.KernelBytes)ZeroMem((VOID *)(UINTN)(Address+H.KernelBytes),(UINTN)(H.KernelSpan-H.KernelBytes));
-  CopyMem((VOID *)(UINTN)RAW_INITRD,Ramdisk,(UINTN)H.RamdiskBytes);
-  VOID *Tree=(VOID *)(UINTN)RAW_DTB;
-  if(FdtOpenInto(Dtb,Tree,(INT32)Capacity))return EFI_COMPROMISED_DATA;
-  if(FdtPathOffset(Tree,"/cpus")<0 || FdtPathOffset(Tree,"/reserved-memory")<0 ||
-     FdtPathOffset(Tree,"/__fixups__")>=0)return EFI_COMPROMISED_DATA;
-  E=AuxOsMemory(Fdt,Tree,Address,H.KernelSpan,Capacity,H.RamdiskBytes);
-  if(E!=EFI_SUCCESS){
-    DEBUG((DEBUG_ERROR,"PIANO_AUXOS_MEMORY_REJECT status=%r\n",E));
-    return E;
-  }
-  E=PianoPanelSelectDtb(Tree,Capacity);if(E!=EFI_SUCCESS)return E;
-  E=PianoProductBootObjectsApplyGunyah(Tree,Capacity);if(E!=EFI_SUCCESS)return E;
-  INT32 Chosen=FdtPathOffset(Tree,"/chosen");if(Chosen<0)return EFI_COMPROMISED_DATA;
-  UINT64 Start=SwapBytes64(RAW_INITRD),End=SwapBytes64(RAW_INITRD+H.RamdiskBytes);
-  CHAR8 Cmdline[1537];ZeroMem(Cmdline,sizeof(Cmdline));
-  UINTN CmdLen=AsciiStrnLenS(H.Cmdline,sizeof(H.Cmdline));
-  UINTN ExtraLen=AsciiStrnLenS(H.ExtraCmdline,sizeof(H.ExtraCmdline));
-  if(CmdLen+ExtraLen>=sizeof(Cmdline))return EFI_COMPROMISED_DATA;
-  CopyMem(Cmdline,H.Cmdline,CmdLen);CopyMem(Cmdline+CmdLen,H.ExtraCmdline,ExtraLen);
-  if(FdtSetProp(Tree,Chosen,"linux,initrd-start",&Start,sizeof(Start)) ||
-     FdtSetProp(Tree,Chosen,"linux,initrd-end",&End,sizeof(End)) ||
-     FdtSetProp(Tree,Chosen,"bootargs",Cmdline,(INT32)AsciiStrLen(Cmdline)+1))return EFI_COMPROMISED_DATA;
-  STATIC CONST CHAR8 *Drop[]={"kaslr-seed","rng-seed","linux,uefi-system-table","linux,uefi-mmap-start",
-    "linux,uefi-mmap-size","linux,uefi-mmap-desc-size","linux,uefi-mmap-desc-ver"};
-  for(UINTN I=0;I<ARRAY_SIZE(Drop);++I){INT32 D=FdtDelProp(Tree,Chosen,Drop[I]);if(D && D!=-1)return EFI_COMPROMISED_DATA;}
-  if(FdtPack(Tree))return EFI_COMPROMISED_DATA;
-  WriteBackInvalidateDataCacheRange((VOID *)(UINTN)Address,(UINTN)H.KernelSpan);
-  WriteBackInvalidateDataCacheRange(Tree,Capacity);
-  WriteBackInvalidateDataCacheRange((VOID *)(UINTN)RAW_INITRD,(UINTN)H.RamdiskBytes);
-  PIANO_RAW_LINUX_REPORT R={.Revision=1,.Epoch=1,.Kernel=Address,.KernelBytes=H.KernelBytes,.KernelSpan=H.KernelSpan,
-    .Dtb=RAW_DTB,.DtbBytes=FdtTotalSize(Tree),.Initrd=RAW_INITRD,.InitrdBytes=H.RamdiskBytes,
-    .Image=Image,.Identity=mRaw.Identity,.Token=(VOID *)Aux,
-    .ExitImage=ExitImage,.ExitIdentity=ExitLoaded};
-  if(!Sha256HashAll((VOID *)(UINTN)Address,(UINTN)H.KernelBytes,R.KernelSha) ||
-     !Sha256HashAll((VOID *)(UINTN)RAW_INITRD,(UINTN)H.RamdiskBytes,R.InitrdSha) ||
-     !Sha256HashAll(Tree,(UINTN)R.DtbBytes,R.DtbSha))return EFI_SECURITY_VIOLATION;
-  mRaw.Report=R;mRaw.Owners=O;mRaw.Clean=O->Report;mRaw.Config=O->Config;
-  mRaw.AuxOsMode=TRUE;mRaw.AuxOsPayload=Aux;mRaw.AuxOsBytes=AuxBytes;mRaw.Token=(VOID *)Aux;
-  mRaw.Prepared=TRUE;*Out=&mRaw.Report;
-  DEBUG((DEBUG_WARN,"PIANO_AUXOS_ESP_READY kernel=%lx span=%lu dtb=%lx bytes=%lu initrd=%lx bytes=%lu owners_clean=1\n",
-    R.Kernel,R.KernelSpan,R.Dtb,R.DtbBytes,R.Initrd,R.InitrdBytes));
-  return EFI_SUCCESS;
-}

@@ -1,0 +1,40 @@
+[Defines]
+  INF_VERSION = 0x00010005
+  BASE_NAME = AuxOsBoot
+  FILE_GUID = 5C7A2D14-9B3E-4F26-8E11-3A6D7C2B91F4
+  MODULE_TYPE = UEFI_APPLICATION
+  ENTRY_POINT = AuxOsBootEntry
+
+[Sources]
+  AuxOsBoot.c
+  PianoPanelSelection.c
+  PianoProductBootObjects.c
+  PianoColdBootObjectsContract.c
+  PianoProductExitLib.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  CryptoPkg/CryptoPkg.dec
+  SiliciumPkg/SiliciumPkg.dec
+
+[Protocols]
+  gEfiLoadedImageProtocolGuid
+
+[Guids]
+  gFdtTableGuid
+
+[LibraryClasses]
+  UefiApplicationEntryPoint
+  UefiBootServicesTableLib
+  MemoryAllocationLib
+  CacheMaintenanceLib
+  BaseLib
+  BaseMemoryLib
+  BaseCryptLib
+  DebugLib
+  FdtLib
+  HobLib
+  PcdLib
+  MemoryMapLib

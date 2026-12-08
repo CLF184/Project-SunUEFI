@@ -46,9 +46,9 @@ def convert(source):
     if ramdisk_start > len(data) or ramdisk_size > len(data) - ramdisk_start:
         raise ValueError("AuxiliaryOS kernel or ramdisk exceeds the source image")
 
-    compressed = data[page:kernel_end]
+    kernel_gzip = data[page:kernel_end]
     decoder = zlib.decompressobj(wbits=31)
-    kernel = decoder.decompress(compressed) + decoder.flush()
+    kernel = decoder.decompress(kernel_gzip) + decoder.flush()
     if not decoder.eof:
         raise ValueError("AuxiliaryOS gzip kernel is incomplete")
     dtb = decoder.unused_data
@@ -105,7 +105,7 @@ def convert(source):
     }
 
 
-def compact(source, compressor):
+def compact(source, compressor, compressed=True):
     data = source.read_bytes()
     if len(data) < V0_HEADER or data[:8] != b"ANDROID!":
         raise ValueError("Source is not an Android boot image")
@@ -119,9 +119,9 @@ def compact(source, compressor):
     ramdisk_start = align(kernel_end, page)
     if ramdisk_start > len(data) or ramdisk_size > len(data) - ramdisk_start:
         raise ValueError("AuxiliaryOS kernel or ramdisk exceeds the source image")
-    compressed = data[page:kernel_end]
+    kernel_gzip = data[page:kernel_end]
     decoder = zlib.decompressobj(wbits=31)
-    kernel = decoder.decompress(compressed) + decoder.flush()
+    kernel = decoder.decompress(kernel_gzip) + decoder.flush()
     dtb = decoder.unused_data
     if not decoder.eof:
         raise ValueError("AuxiliaryOS gzip kernel is incomplete")
@@ -135,20 +135,28 @@ def compact(source, compressor):
     if ramdisk[:6] not in (b"070701", b"070702"):
         raise ValueError("AuxiliaryOS ramdisk is not a raw cpio archive")
 
-    with tempfile.TemporaryDirectory(prefix="auxos-lzma-") as temp:
-        temp = Path(temp)
-        raw = temp / "kernel.raw"
-        packed = temp / "kernel.lzma"
-        raw.write_bytes(kernel)
-        subprocess.run(
-            [str(compressor), "-e", "-o", str(packed), str(raw)],
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-        )
-        packed_data = packed.read_bytes()
-    if len(packed_data) < 13 or len(packed_data) >= len(kernel):
-        raise ValueError("Unexpected LZMA output size")
+    if compressed:
+        if compressor is None or not Path(compressor).is_file():
+            raise ValueError("LZMA compressor is required")
+        with tempfile.TemporaryDirectory(prefix="auxos-lzma-") as temp:
+            temp = Path(temp)
+            raw = temp / "kernel.raw"
+            packed = temp / "kernel.lzma"
+            raw.write_bytes(kernel)
+            subprocess.run(
+                [str(compressor), "-e", "-o", str(packed), str(raw)],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+            )
+            packed_data = packed.read_bytes()
+        if len(packed_data) < 13 or len(packed_data) >= len(kernel):
+            raise ValueError("Unexpected LZMA output size")
+    else:
+        # The ESP has enough room for the raw Image. Keeping it uncompressed
+        # lets the loader copy it directly and lets the Android converter avoid
+        # carrying an LZMA encoder.
+        packed_data = kernel
 
     packed_offset = AUX_HEADER
     ramdisk_offset = align(packed_offset + len(packed_data), AUX_ALIGN)
@@ -164,7 +172,7 @@ def compact(source, compressor):
         "<IIQQQQQQQQIIII",
         header,
         16,
-        1,
+        1 if compressed else 2,
         AUX_HEADER,
         len(kernel),
         len(packed_data),
@@ -192,7 +200,7 @@ def compact(source, compressor):
     header[264:264 + len(combined_cmdline)] = combined_cmdline
     body[:AUX_HEADER] = header
     return bytes(body), {
-        "format": "SUNUEFI-AUXv1",
+        "format": "SUNUEFI-AUXv1" if compressed else "SUNUEFI-AUXv2",
         "source_sha256": hashlib.sha256(data).hexdigest(),
         "source_bytes": len(data),
         "kernel_bytes": len(kernel),
@@ -209,7 +217,7 @@ def compact(source, compressor):
         "dtb_sha256": hashlib.sha256(dtb).hexdigest(),
         "payload_bytes": len(body),
         "payload_sha256": hashlib.sha256(body).hexdigest(),
-        "compression": "EDK2-LZMA",
+        "compression": "EDK2-LZMA" if compressed else "none",
         "full_auxiliaryos": True,
     }
 

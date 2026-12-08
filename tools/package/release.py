@@ -53,20 +53,16 @@ def main(argv):
             '--dtb', 'vendor/piano-linux/board.dtb',
             '--cpu-model-overlay', kernel['cpu_model_overlay'],
             '--panel-vendor', kernel['preferred_display_mode']['panel_vendor']]
-    # AuxOS stays byte-identical to vendor/auxos/AuxiliaryOS.img; only the
-    # kernel is repacked into the SUNUEFI-AUXv1 container. ProductCore reads
-    # this exact file from the ESP.
-    auxos = ROOT / 'build/product/auxos.bin'
-    if not auxos.is_file():
-        from package_auxos_boot import compact
-        auxos_source = ROOT / 'vendor/auxos/AuxiliaryOS.img'
-        compressor = ROOT / 'upstream/Mu-Silicium/Mu_Basecore/BaseTools/Source/C/bin/LzmaCompress'
-        if not auxos_source.is_file() or not compressor.is_file():
-            raise SystemExit('AuxOS source or LZMA compressor is missing; run ./build.sh uefi first')
-        auxos.parent.mkdir(parents=True, exist_ok=True)
-        payload, _ = compact(auxos_source, compressor)
-        auxos.write_bytes(payload)
-    args += ['--auxos', str(auxos)]
+    # Build the single ESP boot application from the current AuxiliaryOS image.
+    auxos_source = ROOT / 'vendor/auxos/AuxiliaryOS.img'
+    auxos_template = ROOT / 'artifacts/product/AuxOsBootTemplate.efi'
+    auxos_efi = ROOT / 'build/auxos/AuxOsBoot.efi'
+    if not auxos_source.is_file() or not auxos_template.is_file():
+        raise SystemExit('AuxOS source or AuxOsBootTemplate.efi is missing; run ./build.sh uefi first')
+    auxos_efi.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run([sys.executable, str(ROOT / 'tools/build_auxos_efi.py'), str(auxos_source),
+                    '-o', str(auxos_efi), '--template', str(auxos_template)], check=True)
+    args += ['--auxos-efi', str(auxos_efi)]
     for overlay in kernel['additional_dtb_overlays']:
         args += ['--dtb-overlay', overlay]
     uki = any(value == '--boot-layout=uki' or

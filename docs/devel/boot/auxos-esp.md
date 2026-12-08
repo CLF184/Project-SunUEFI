@@ -1,25 +1,33 @@
-# ESP 中的 AuxOS 载荷
+# AuxOS 单 EFI 启动
 
-早期选择器选择 `WINDOWS` 后，ProductCore 不再从合体 BOOT 的 APPv2 内嵌区读取 AuxOS，而是从产品 ESP 读取 `\EFI\AuxiliaryOS\auxos.bin`。
+早期选择器选择 `WINDOWS` 后，固件从 ESP 加载 `\EFI\AuxiliaryOS\AuxOsBoot.efi`。这个 EFI 同时包含加载器和 AuxOS 的未压缩内核、initrd、DTB；固件不再读取单独的 `auxos.bin`，也不再解析 AuxOS 的容器格式。
 
-## 数据流
+## 转换
 
-1. 构建时把 `vendor/auxos/AuxiliaryOS.img` 中的 gzip 内核、initrd 和自带 DTB 转成 `SUNUEFI-AUXv1` 紧凑载荷。AuxOS 镜像内容不变，只有内核使用 EDK2 的 `LzmaCompress` 重新压缩。
-2. `./build.sh uefi` 把载荷写到 `build/product/auxos.bin`，并把整文件 SHA-256 编进固件。
-3. `./build.sh esp` 或发布打包把它放到 ESP 的 `\EFI\AuxiliaryOS\auxos.bin`。
-4. 早期菜单的 `WINDOWS` 目标只触发启动动作。ProductCore 完成 UFS 初始化并发布产品 FAT 子设备后，用文件源读取并校验该载荷，然后由 owner ledger 关闭 UFS、USB、输入和显示，最后把内核交接给 AuxOS。
+`tools/build_auxos_efi.py` 读取 `vendor/auxos/AuxiliaryOS.img`（Android boot v0）：
 
-## 与内嵌方案的区别
+1. 取出 gzip 内核、cpio initrd、appended DTB 和 cmdline；
+2. 解压 gzip 内核；
+3. 生成 `SUNUEFI-AUXv1` 头，`Version=2` 表示未压缩，记录各段偏移、大小和 SHA-256；
+4. 把载荷追加到 `AuxOsBootTemplate.efi` 的可加载 PE 节，更新节表和 `SizeOfImage`；
+5. 输出单个 `AuxOsBoot.efi`（约 41 MB）。
 
-- 合体 BOOT 只保留选择器、BootShim、FD 和 APPv1（SimpleInit），不再携带 AuxOS 载荷。96 MiB BOOT 的剩余空间不再随 AuxOS 变化。
-- AuxOS 可以用 ESP 上的文件单独更新，不需要重新打包 BOOT。
-- `WINDOWS` 目标会先经过 UFS 初始化，因此交接前必须走完整的 owner 退休流程；提前交接授权只保留给不访问存储的路径。
-
-## 构建与验证
+PC 端需要先用 `./build.sh uefi` 生成模板：
 
 ```sh
-./build.sh uefi        # 生成 artifacts/product/PianoUEFI-product.img 和 build/product/auxos.bin
-./build.sh esp         # 生成包含 \EFI\AuxiliaryOS\auxos.bin 的 ESP 镜像
+python3 tools/build_auxos_efi.py vendor/auxos/AuxiliaryOS.img \
+  -o AuxOsBoot.efi --template artifacts/product/AuxOsBootTemplate.efi
 ```
 
-`tools/package_auxos_boot.py --compact` 生成同一格式，可用 `--json` 核对源镜像、内核、initrd 和 DTB 的 SHA-256。ESP 文件缺失或摘要不匹配时，`WINDOWS` 目标停在错误页，不会回退到其他载荷。
+`./build.sh esp` 会自动执行同样的转换并把 `AuxOsBoot.efi` 放进 ESP 的 `\EFI\AuxiliaryOS\`。
+
+## 启动
+
+1. 固件在 UFS 发布后找到产品 ESP，`LoadImage` 启动 `AuxOsBoot.efi`；
+2. 应用扫描自身镜像，找到 `SUNUEFI-AUXv1` 头（Version=2），先比对内核、initrd、DTB 的 SHA-256；
+3. 把内核复制到 `0xA8000000 + KernelOffset`，复制 initrd 和 DTB；
+4. 用 BootShim 的 FDT 替换 `/memory/reg`、选择面板、修补 Gunyah，设置 initrd 和 bootargs；
+5. 调用 `PianoProductBeforeExitBootServices`，由 owner ledger 关闭 UFS、USB、输入和显示；
+6. ExitBootServices 后跳入 AuxOS 内核。
+
+应用缺失、载荷头无效或 SHA 不匹配时停在错误页，不会回退到其他镜像。

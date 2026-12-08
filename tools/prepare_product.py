@@ -590,6 +590,7 @@ def prepare(root=ROOT):
 [LibraryClasses.common.DXE_CORE]
   PianoProductExitLib|MdePkg/Library/PianoProductExitLib/PianoProductExitLib.inf
 [LibraryClasses]
+  PianoLzmaDecodeLib|pianoProductPkg/Library/PianoLzmaDecodeLib/PianoLzmaDecodeLib.inf
   RealTimeClockLib|pianoProductPkg/Library/UnsupportedRealTimeClockLib/UnsupportedRealTimeClockLib.inf
   BootLogoLib|MdeModulePkg/Library/BootLogoLib/BootLogoLib.inf
   ShellLib|ShellPkg/Library/UefiShellLib/UefiShellLib.inf
@@ -630,6 +631,14 @@ def prepare(root=ROOT):
   }
 '''
     text+='  pianoProductPkg/'+SIMPLEINIT_BOOT_MODULE+'\n'
+    text+='''  pianoProductPkg/Applications/AuxOsBoot/AuxOsBoot.inf {
+    <LibraryClasses>
+      BaseCryptLib|OpensslPkg/Library/BaseCryptLib/BaseCryptLib.inf
+      OpensslLib|OpensslPkg/Library/OpensslLib/OpensslLib.inf
+      IntrinsicLib|CryptoPkg/Library/IntrinsicLib/IntrinsicLib.inf
+      RngLib|MdePkg/Library/BaseRngLibNull/BaseRngLibNull.inf
+  }
+'''
     text+='  '+ACPI_TABLES+'\n'
     text+=SETUP_DSC_ADDITIONS
     # All service flags bind actual product implementations; diagnostics are
