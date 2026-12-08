@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, windows-auxos-v1.0.0]
   workflow_dispatch:
     inputs:
       target:
@@ -46,7 +46,9 @@ jobs:
       - id: targets
         env:
           PUSH_BEFORE: ${{ github.event.before }}
-          MANUAL_TARGET: ${{ inputs.target }}
+          # The Windows/AuxOS branch publishes a firmware-only prerelease. Keep
+          # its push from rebuilding every distribution rootfs.
+          MANUAL_TARGET: ${{ github.ref == 'refs/heads/windows-auxos-v1.0.0' && 'uefi' || inputs.target }}
         run: python3 tools/ci_build_targets.py
   environment:
     needs: select
@@ -139,6 +141,55 @@ jobs:
       image_id: ${{ needs.environment.outputs.image_id }}
       matrix: ${{ needs.select.outputs.rootfs_matrix }}
       shared_target: ${{ needs.select.outputs.shared_target }}
+
+  prerelease:
+    needs: [select, environment, shared]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/windows-auxos-v1.0.0' &&
+      needs.shared.result == 'success' &&
+      contains(needs.select.outputs.shared_matrix, 'firmware')
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: false
+          persist-credentials: false
+      - uses: ./.github/actions/build-input
+        with:
+          operation: download
+          name: firmware
+      - name: Create or update the Windows AuxOS prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag='windows-auxos-v1.0.0'
+          files=()
+          for path in \
+            artifacts/product/PianoUEFI-product.img \
+            artifacts/product/PianoUEFI-product.fd \
+            artifacts/product/BootShim.bin \
+            artifacts/product/auxos.bin; do
+            if [[ -f "$path" ]]; then
+              files+=("$path")
+            fi
+          done
+          shopt -s nullglob
+          files+=(artifacts/android/SunUEFI-Piano-*.zip)
+          if [[ ${#files[@]} -eq 0 ]]; then
+            echo 'No firmware artifacts were produced.' >&2
+            exit 1
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${files[@]}" --clobber
+          else
+            gh release create "$tag" "${files[@]}" --prerelease \
+              --title "Windows AuxOS $tag" \
+              --notes "Windows/AuxOS 通过 ESP 分区的 AuxOS 载荷启动；产物对应提交 ${GITHUB_SHA}。"
+          fi
 
   logs:
     needs: [select, environment, shared, repository, build, overlays]

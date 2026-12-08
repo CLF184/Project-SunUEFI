@@ -487,16 +487,15 @@ def prepare(root=ROOT):
     app_identity['aux_os'].update(source=AUX_OS_IMAGE,source_sha256=aux_record['source_sha256'],
         kernel_packed_sha256=aux_record['kernel_packed_sha256'],compression=aux_record['compression'])
     raw=(product_app/'SimpleInit.efi').read_bytes()
-    app_header=bytearray(128)
-    aux_offset=(128+len(raw)+15)&~15
-    app_bytes=aux_offset+len(aux)
-    struct.pack_into('<16sIIQ32sQQ32sIIII',app_header,0,b'SUNUEFI-APPv2\0',2,128,
-        len(raw),hashlib.sha256(raw).digest(),aux_offset,len(aux),hashlib.sha256(aux).digest(),1,0,0,0)
-    app_payload=bytearray(app_bytes)
-    app_payload[:128]=app_header
-    app_payload[128:128+len(raw)]=raw
-    app_payload[aux_offset:aux_offset+len(aux)]=aux
-    (product_app/'app-payload.bin').write_bytes(app_payload)
+    app_header=bytearray(64)
+    struct.pack_into('<16sIIQ32s',app_header,0,b'SUNUEFI-APPv1\0',1,64,
+        len(raw),hashlib.sha256(raw).digest())
+    (product_app/'app-payload.bin').write_bytes(bytes(app_header)+raw)
+    # AuxOS is no longer embedded in the boot image. Keep the compact payload
+    # and its build-time digest so the ESP packager and ProductCore share one
+    # pinned source.
+    (root/'build/product').mkdir(parents=True,exist_ok=True)
+    (root/'build/product/auxos.bin').write_bytes(aux)
     target=root/'uefi/platforms/pianoProductPkg'
     if target.exists():shutil.rmtree(target)
     shutil.copytree(root/'uefi/platforms/pianoProbePkg',target)

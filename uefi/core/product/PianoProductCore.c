@@ -6,6 +6,7 @@
 #include "PianoProductOwners.h"
 #include "PianoRawLinuxBoot.h"
 #include "Components/os-boot/PianoUkiImage.h"
+#include "Components/os-boot/PianoBootFileSource.h"
 #include "PianoFastbootBlockRead.h"
 #include "PianoKeysLifecycle.h"
 #include "PianoRamPartition.h"
@@ -30,14 +31,24 @@
 #include "LateHandoff/PianoDeviceTreeFixup.h"
 #include <Guid/EventGroup.h>
 #include <Guid/Fdt.h>
+#include <Guid/FileInfo.h>
+#include <Protocol/BlockIo.h>
+#include <Protocol/DevicePath.h>
+#include <Protocol/SimpleFileSystem.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
+#include <Library/BaseCryptLib.h>
+#include <Library/MemoryAllocationLib.h>
 #include <Library/DebugLib.h>
 #include <Library/TimerLib.h>
 #include <Library/PrintLib.h>
 #include <Library/FdtLib.h>
+#ifndef PIANO_PRODUCT_PAYLOAD_DIGEST_HEADER
+#define PIANO_PRODUCT_PAYLOAD_DIGEST_HEADER "PianoProductSimpleInitDigest.h"
+#endif
+#include PIANO_PRODUCT_PAYLOAD_DIGEST_HEADER
 VOID PianoProbeFoundation(VOID);
 VOID PianoNativeSetObserver(VOID (*Observer)(CONST CHAR8 *,BOOLEAN));
 VOID PianoProbeUfs(CONST VOID *Fdt);
@@ -64,9 +75,15 @@ STATIC PIANO_UFS_PRODUCT_VOLUME mProductVolume;
 STATIC PIANO_PRODUCT_DISPLAY_STARTUP_REPORT mDisplayStartup;
 STATIC PIANO_SMMU_RETIRED_USB_PROOF mStartupUsbProof;
 STATIC UINT32 mStartupTarget;
-STATIC CONST VOID *mEmbeddedAuxOs;
-STATIC UINTN mEmbeddedAuxOsBytes;
-STATIC UINT8 mEmbeddedAuxOsSha256[32];
+STATIC CONST VOID *mProductFdt;
+STATIC PIANO_BOOT_FILE_SOURCE mAuxOsFile;
+STATIC PIANO_BOOT_SOURCE mAuxOsReader;
+STATIC PIANO_LAUNCH_BLOB mAuxOsBlob;
+STATIC VOID *mAuxOsToken;
+STATIC CONST VOID *mAuxOsView;
+STATIC VOID *mAuxOsLoan;
+STATIC VOID *mEspAuxOsPayload;
+STATIC UINTN mEspAuxOsBytes;
 STATIC volatile BOOLEAN mBootLogExited;
 STATIC EFI_EVENT mBootLogExitEvent;
 STATIC BOOLEAN mBootLogEnabled,mBootLogCounterDown;
@@ -75,6 +92,7 @@ STATIC CONST CHAR8 *mBootLogStage="PAYLOAD";
 STATIC CONST CHAR16 *mPayloadStep=L"载荷初始化";
 STATIC CONST CHAR8 *mHandoffStage="not-started";
 STATIC CONST CHAR16 *mHandoffFailure;
+STATIC BOOLEAN LateServicesAlive(VOID *Context);
 STATIC VOID BootLogReturned(VOID);
 STATIC VOID FailStop(EFI_STATUS Status);
 STATIC VOID RetireCoreAction(VOID);
@@ -252,6 +270,59 @@ STATIC EFI_STATUS InitUfs(CONST VOID *Fdt) {
   mUfsAttempted=TRUE;mUfsStatus=PianoUfsReadOnlyDmaExperiment(Fdt);
   mUfsStarted=mUfsStatus==EFI_SUCCESS;return mUfsStatus;
 }
+// Locate the product FAT child on the UFS LUN published by the owner stack.
+// The device path must be the exact vendor descriptor minted for this volume,
+// so a USB disk or the read-only originals cannot be selected by accident.
+STATIC EFI_STATUS FindEspAuxOs(VOID) {
+  EFI_HANDLE *Handles=NULL;UINTN Count=0;
+  EFI_STATUS Status=gBS->LocateHandleBuffer(ByProtocol,&gEfiSimpleFileSystemProtocolGuid,NULL,&Count,&Handles);
+  if(Status!=EFI_SUCCESS)return Status;
+  if(Handles==NULL || !Count || Count>128){if(Handles)gBS->FreePool(Handles);return EFI_COMPROMISED_DATA;}
+  STATIC CONST EFI_GUID VolumeGuid=PIANO_PRODUCT_STORAGE_TYPE_GUID;
+  EFI_HANDLE Chosen=NULL;
+  for(UINTN I=0;I<Count;++I) {
+    EFI_BLOCK_IO_PROTOCOL *Block=NULL;EFI_DEVICE_PATH_PROTOCOL *Path=NULL;EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *F=NULL;
+    if(gBS->HandleProtocol(Handles[I],&gEfiBlockIoProtocolGuid,(VOID **)&Block)!=EFI_SUCCESS ||
+       Block!=&mProductVolume.Block)continue;
+    if(gBS->HandleProtocol(Handles[I],&gEfiDevicePathProtocolGuid,(VOID **)&Path)!=EFI_SUCCESS ||
+       Path==NULL)continue;
+    UINT8 *P=(UINT8 *)Path;
+    // The volume UUID was validated against the GPT container when the
+    // product volume opened. The vendor descriptor plus the exact BlockIo
+    // pointer is enough to reject originals and USB disks here.
+    if(P[0]!=HARDWARE_DEVICE_PATH || P[1]!=HW_VENDOR_DP || P[2]!=36 || P[3] ||
+       CompareMem(P+4,&VolumeGuid,16) ||
+       P[36]!=END_DEVICE_PATH_TYPE || P[37]!=END_ENTIRE_DEVICE_PATH_SUBTYPE || P[38]!=4 || P[39])continue;
+    if(gBS->HandleProtocol(Handles[I],&gEfiSimpleFileSystemProtocolGuid,(VOID **)&F)!=EFI_SUCCESS ||
+       F==NULL || F->OpenVolume==NULL)continue;
+    if(Chosen!=NULL){Chosen=NULL;break;}
+    Chosen=Handles[I];
+  }
+  Status=gBS->FreePool(Handles);
+  if(Status!=EFI_SUCCESS)return Status;
+  if(Chosen==NULL)return EFI_NOT_FOUND;
+  mAuxOsFile.FileSystem=Chosen;
+  return EFI_SUCCESS;
+}
+// Load /EFI/AuxiliaryOS/auxos.bin through the audited file source while UFS is
+// still owned. The owner ledger retires UFS before the raw handoff; the token
+// keeps this snapshot alive across that retirement.
+STATIC EFI_STATUS ReadEspAuxOs(VOID) {
+  if(mEspAuxOsPayload!=NULL || mEspAuxOsBytes!=0)return EFI_ALREADY_STARTED;
+  EFI_STATUS Status=FindEspAuxOs();
+  if(Status!=EFI_SUCCESS)return Status;
+  PIANO_BOOT_FILE_ENV Env={&mOwners,gBS,LateServicesAlive,NULL};
+  PIANO_BOOT_FILE_SPEC Spec={mAuxOsFile.FileSystem,L"\\EFI\\AuxiliaryOS\\auxos.bin",
+    PIANO_BOOT_FILE_LOW_BUDGET,mPianoProductAuxOsSha256};
+  Status=PianoBootFileLoad(&mAuxOsFile,&Env,&Spec,&mAuxOsReader,&mAuxOsBlob);
+  if(Status==EFI_SUCCESS)Status=mAuxOsBlob.Take(mAuxOsBlob.Context,&mAuxOsToken);
+  if(Status==EFI_SUCCESS)Status=mAuxOsBlob.BorrowView(mAuxOsBlob.Context,mAuxOsToken,
+    (PIANO_BOOT_RANGE){0,mAuxOsFile.Bytes},&mAuxOsView,&mAuxOsLoan);
+  if(Status==EFI_SUCCESS){mEspAuxOsPayload=(VOID *)mAuxOsView;mEspAuxOsBytes=mAuxOsFile.Bytes;}
+  DEBUG((DEBUG_WARN,"PIANO_AUXOS_ESP_READ status=%r bytes=%lu sha_pin=1\n",
+    Status,(UINT64)mEspAuxOsBytes));
+  return Status;
+}
 STATIC BOOLEAN FailureDiagnosticsSafe(VOID) {
   if(!BootLogAlive() || !gBS->Stall || PianoProductDisplayRetained() ||
      PianoDisplaySmmuRetained() || PianoFrameBufferMappingRetained() ||
@@ -349,21 +420,6 @@ STATIC BOOLEAN LateServicesAlive(VOID *Context) {
 STATIC VOID LateFailStop(VOID *Context,EFI_STATUS Status) {
   (VOID)Context;FailStop(Status);
 }
-STATIC BOOLEAN ValidateEmbeddedExit(EFI_HANDLE Image) {
-  // Windows is handed off before foundation, display, input, UFS or owners.
-  return mStartupTarget==4 && !mUfsAttempted && !mInputStarted &&
-         !mDisplayStartup.Held && !mOwners.Report.Initialized &&
-         PianoRawLinuxEmbeddedPrepared(Image);
-}
-STATIC EFI_STATUS ArmEmbeddedExit(EFI_HANDLE Image) {
-  PIANO_LATE_HANDOFF_ENV Env={.Services=gBS,.SystemTable=gST,.ParentImage=Image,
-    .Owners=&mOwners,.BootServicesAlive=LateServicesAlive,.CheckMemory=PianoProductMemoryCheck,
-    .ValidateMemory=PianoProductMemoryValidate,.FailStop=LateFailStop,.ValidateEmbedded=ValidateEmbeddedExit};
-  EFI_STATUS Status=PianoLateHandoffInitialize(&mLateHandoff,&Env);
-  if(Status==EFI_SUCCESS)Status=PianoLateHandoffArmEmbedded(&mLateHandoff,Image);
-  DEBUG((DEBUG_WARN,"PIANO_AUXOS_EXIT_AUTH status=%r\n",Status));
-  return Status;
-}
 EFI_STATUS PianoProductLateArm(VOID *Context,EFI_HANDLE Image,CONST EFI_LOADED_IMAGE_PROTOCOL *Identity) {
   (VOID)Context;
   if(Image==NULL || Identity==NULL)return EFI_INVALID_PARAMETER;
@@ -422,8 +478,15 @@ STATIC EFI_STATUS CompleteCoreAction(EFI_HANDLE Image) {
   }
   if(mOwners.Report.AllowedAction==PianoUsbServiceActionBoot){
     CONST PIANO_RAW_LINUX_REPORT *Raw=NULL;
-    mHandoffStage="linux-prepare";mHandoffFailure=L"Linux 内核或设备树不可用";
-    Status=PianoRawLinuxPrepare(&mOwners,Image,Image,&Raw);
+    if(mStartupTarget==4){
+      if(mEspAuxOsPayload==NULL || !mEspAuxOsBytes)FailStop(EFI_COMPROMISED_DATA);
+      mHandoffStage="windows-auxos";mHandoffFailure=L"AuxOS 载荷或设备树不可用";
+      Status=PianoRawLinuxPrepareAuxOs(&mOwners,Image,Image,mProductFdt,mEspAuxOsPayload,
+        mEspAuxOsBytes,mPianoProductAuxOsSha256,&Raw);
+    }else{
+      mHandoffStage="linux-prepare";mHandoffFailure=L"Linux 内核或设备树不可用";
+      Status=PianoRawLinuxPrepare(&mOwners,Image,Image,&Raw);
+    }
     if(Status!=EFI_SUCCESS&&BootLogAlive()){
       PIANO_PRODUCT_MEMORY_DIAGNOSTIC Memory;PianoProductMemoryGetDiagnostic(&Memory);
       if(EFI_ERROR(Memory.CaptureStatus)&&Memory.CaptureStatus!=EFI_NOT_STARTED)mHandoffFailure=L"无法读取本机内存布局";
@@ -640,32 +703,17 @@ EFI_STATUS EFIAPI PianoProductCoreEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *Syste
   BootLogStart();
   // Use the device tree from the validated BootShim handoff.
   PIANO_PRODUCT_PAYLOAD_VIEW Source={0};CONST VOID *Fdt=NULL;
-  mPayloadStep=L"CORE APPv2";
+  mPayloadStep=L"CORE APP";
   EFI_STATUS Status=PianoProductAcquireSimpleInit(&Source,&Fdt);
   if(Status==EFI_SUCCESS) {
     mPayloadStep=L"CORE FDT";
     mStartupTarget=PianoProductPayloadBootTarget();
-  }
-  if(Status==EFI_SUCCESS && mStartupTarget==4) {
-    mPayloadStep=L"CORE AUXOS";
-    CONST UINT8 *Sha=NULL;
-    Status=PianoProductPayloadGetAuxOs(&Source,&mEmbeddedAuxOs,&mEmbeddedAuxOsBytes,&Sha);
-    if(Status==EFI_SUCCESS)CopyMem(mEmbeddedAuxOsSha256,Sha,sizeof(mEmbeddedAuxOsSha256));
+    mProductFdt=Fdt;
   }
   if(Source.Lease!=NULL){EFI_STATUS Release=PianoProductReleaseSimpleInit(&Source);if(Release!=EFI_SUCCESS)FailStop(Release);}
   if(Status==EFI_SUCCESS && Fdt==NULL)Status=EFI_COMPROMISED_DATA;
   if(Status!=EFI_SUCCESS){
     mBootLogStage="PAYLOAD";FailStop(Status);
-  }
-  if(Status==EFI_SUCCESS && mStartupTarget==4) {
-    if(mEmbeddedAuxOs==NULL || !mEmbeddedAuxOsBytes){mBootLogStage="PAYLOAD";FailStop(EFI_COMPROMISED_DATA);}
-    BootLogStage("PAYLOAD",EFI_SUCCESS);
-    (VOID)PianoProductBootLogMessage(L"正在启动 AuxOS",L"正在校验内嵌载荷",EFI_SUCCESS,FALSE);
-    mHandoffStage="windows-auxos";
-    mHandoffFailure=L"AuxOS 交接失败";
-    Status=PianoRawLinuxBootEmbeddedAuxOs(Image,SystemTable,Fdt,mEmbeddedAuxOs,mEmbeddedAuxOsBytes,
-      mEmbeddedAuxOsSha256,ArmEmbeddedExit);
-    mBootLogStage="WINDOWS";FailStop(Status);
   }
   BootLogStage("PAYLOAD",Status);
   if(Status!=EFI_SUCCESS){BootLogReturned();return Status;}
@@ -736,6 +784,13 @@ EFI_STATUS EFIAPI PianoProductCoreEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *Syste
     if(Status!=EFI_SUCCESS)FailStop(Status);
     DEBUG((DEBUG_WARN,"PIANO_PRODUCT_STORAGE_FAT_PUBLISHED writable=1 container_headers_excluded=1 nv_slots_private=1\n"));
   } else if(Status!=EFI_NOT_FOUND)FailStop(Status);
+  if(mStartupTarget==4) {
+    mHandoffStage="windows-auxos";
+    mHandoffFailure=L"AuxOS 载荷不可用";
+    Status=ReadEspAuxOs();
+    if(Status!=EFI_SUCCESS){mBootLogStage="WINDOWS";FailStop(Status);}
+    (VOID)PianoProductBootLogMessage(L"正在启动 AuxOS",L"已从 ESP 校验载荷",EFI_SUCCESS,FALSE);
+  }
   mBootLogStage="UFS";
   Status=PianoNvFileStart();
   DEBUG((DEBUG_WARN,"PIANO_NV_FILE_BACKEND status=%r\n",Status));
@@ -818,6 +873,13 @@ EFI_STATUS EFIAPI PianoProductCoreEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *Syste
       // Observe its real service ledger before using an older UI reason.
       Status=PianoProductOwnersResolveReturnedAction(&mOwners);
       if(Status==EFI_NOT_READY && PianoBootPolicyReport()->RequestedCoreAction==PianoUsbServiceActionBoot) {
+        if(mStartupTarget==4) {
+          if(mEspAuxOsPayload==NULL || !mEspAuxOsBytes || mAuxOsToken==NULL)FailStop(EFI_COMPROMISED_DATA);
+          EFI_STATUS File=PianoProductOwnersRequestFileBoot(&mOwners,&mAuxOsFile,mAuxOsToken);
+          if(File!=EFI_SUCCESS)FailStop(File);
+          Status=CompleteCoreAction(Image);
+          FailStop(Status==EFI_SUCCESS?EFI_ABORTED:Status);
+        }
         Status=StartInstalledLinux(Image);
         if(Status==EFI_NOT_READY)continue;
       }

@@ -2,7 +2,11 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include <openssl/sha.h>
+#include <stddef.h>
+// The host test only needs the one-shot SHA-256 symbol. Keeping the
+// declaration local avoids requiring OpenSSL development headers on builders
+// that only ship the runtime library.
+extern unsigned char *SHA256(const unsigned char *Data, size_t Bytes, unsigned char *Digest);
 #undef NULL
 #define PIANO_PRODUCT_PAYLOAD_HOST_TEST 1
 #define MDEPKG_NDEBUG 1
@@ -52,8 +56,6 @@ int main(int argc,char **argv){
   CONST VOID *fdt=NULL;
   assert(PianoProductAcquireSimpleInit(&v,&fdt)==EFI_SUCCESS && v.Image==bank+IMAGE_DIRECT && v.Bytes==4096 && v.Lease && fdt==bank);
   assert(PianoProductValidateSimpleInit(&v)==EFI_SUCCESS);
-  CONST VOID *aux=NULL;UINTN aux_bytes=0;CONST UINT8 *aux_sha=NULL;
-  assert(PianoProductPayloadGetAuxOs(&v,&aux,&aux_bytes,&aux_sha)==EFI_NOT_FOUND);
   assert(PianoProductAcquireSimpleInit(&other,NULL)==EFI_ALREADY_STARTED && !other.Image && !other.Lease);
   other=v;other.Lease=(VOID *)99;assert(PianoProductValidateSimpleInit(&other)==EFI_ACCESS_DENIED);
   bank[IMAGE_DIRECT+700]^=1;assert(PianoProductValidateSimpleInit(&v)==EFI_SECURITY_VIOLATION);bank[IMAGE_DIRECT+700]^=1;
@@ -118,10 +120,6 @@ int main(int argc,char **argv){
   for(UINT32 Target=1;Target<=4;++Target){
     embedded->Version=2;embedded->BootTarget=Target;
     assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SUCCESS && PianoProductPayloadBootTarget()==Target);
-    if(Target<4)assert(PianoProductPayloadGetAuxOs(&v,&aux,&aux_bytes,&aux_sha)==EFI_NOT_FOUND);
-    else assert(PianoProductPayloadGetAuxOs(&v,&aux,&aux_bytes,&aux_sha)==EFI_SUCCESS &&
-      aux==bank+SECOND_BASE+sizeof(APP_HEADER_V2)+4096 && aux_bytes==sizeof(AuxFixture) &&
-      !memcmp(aux_sha,mPianoProductAuxOsSha256,32));
     assert(PianoProductValidateSimpleInit(&v)==EFI_SUCCESS);
     embedded->BootTarget=Target==1?2:1;
     assert(PianoProductValidateSimpleInit(&v)==EFI_MEDIA_CHANGED);
@@ -129,8 +127,7 @@ int main(int argc,char **argv){
     assert(PianoProductReleaseSimpleInit(&v)==EFI_SUCCESS && PianoProductPayloadBootTarget()==Target);
   }
   embedded->BootTarget=4;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SUCCESS);
-  ((UINT8 *)(UINTN)aux)[700]^=1;assert(PianoProductValidateSimpleInit(&v)==EFI_SECURITY_VIOLATION);
-  ((UINT8 *)(UINTN)aux)[700]^=1;assert(PianoProductReleaseSimpleInit(&v)==EFI_SUCCESS);
+  assert(PianoProductReleaseSimpleInit(&v)==EFI_SUCCESS);
   embedded->BootTarget=0;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SECURITY_VIOLATION);
   embedded->BootTarget=5;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SECURITY_VIOLATION);
   // APPv1 remains readable for previously packaged containers.
@@ -141,8 +138,7 @@ int main(int argc,char **argv){
   be(end_be,(UINTN)(bank+DIRECT_BASE+sizeof(*legacy)+4096));
   assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SUCCESS && v.Image==bank+DIRECT_BASE+sizeof(*legacy));
   assert(PianoProductValidateSimpleInit(&v)==EFI_SUCCESS && PianoProductPayloadBootTarget()==0);
-  assert(PianoProductPayloadGetAuxOs(&v,&aux,&aux_bytes,&aux_sha)==EFI_NOT_FOUND);
   assert(PianoProductReleaseSimpleInit(&v)==EFI_SUCCESS);
   init(argv[1]);mGeneration=MAX_UINTN;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_OUT_OF_RESOURCES);
-  puts("Product payload actual C: bounded handoff/FDT/APPv1+APPv2/AuxOS/digests/PE, stale loans and no-free release passed; no hardware.");return 0;
+  puts("Product payload actual C: bounded handoff/FDT/APPv1+APPv2/digests/PE, stale loans and no-free release passed; no hardware.");return 0;
 }

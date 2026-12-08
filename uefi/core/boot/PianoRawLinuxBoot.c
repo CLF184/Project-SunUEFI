@@ -50,9 +50,9 @@ typedef struct {
   PIANO_FASTBOOT_DOWNLOAD_BLOB Adapter;PIANO_LAUNCH_BLOB Blob;VOID *Token,*Loan;
   CONST VOID *View;PIANO_BOOT_IMAGE Parsed;PIANO_RAW_LINUX_REPORT Report;
   CONST PIANO_PRODUCT_OWNERS *Owners;PIANO_PRODUCT_OWNERS_REPORT Clean;PIANO_PRODUCT_OWNERS_CONFIG Config;
+  BOOLEAN AuxOsMode;CONST VOID *AuxOsPayload;UINTN AuxOsBytes;
 } RAW_STATE;
 STATIC RAW_STATE mRaw;
-STATIC EFI_HANDLE mEmbeddedPreparedImage;
 STATIC BOOLEAN Live(VOID);
 STATIC BOOLEAN mStableReplayed;
 STATIC UINT64 mStableReplayCounter;
@@ -219,10 +219,13 @@ EFI_STATUS PianoRawLinuxPrepare(PIANO_PRODUCT_OWNERS *O,EFI_HANDLE Image,EFI_HAN
  R.Kernel,R.KernelSpan,R.Dtb,R.DtbBytes,R.Initrd,R.InitrdBytes));return EFI_SUCCESS;
 }
 BOOLEAN PianoRawLinuxPrepared(CONST PIANO_RAW_LINUX_REPORT *R,CONST PIANO_PRODUCT_OWNERS *O,EFI_HANDLE Image){
- return R==&mRaw.Report&&mRaw.Prepared&&O==mRaw.Owners&&Image==mRaw.Image&&SameImage()&&SameExitImage()&&Clean(O)&&
- R->Image==mRaw.Image&&R->Identity==mRaw.Identity&&R->ExitImage==mRaw.ExitImage&&R->ExitIdentity==mRaw.ExitIdentity&&
- !CompareMem(&O->Report,&mRaw.Clean,sizeof(mRaw.Clean))&&!CompareMem(&O->Config,&mRaw.Config,sizeof(mRaw.Config))&&
-  mRaw.Adapter.Taken&&!mRaw.Adapter.Consumed&&!mRaw.Adapter.Retained&&!mRaw.Adapter.ReleaseAttempted&&
+ if(!(R==&mRaw.Report&&mRaw.Prepared&&O==mRaw.Owners&&Image==mRaw.Image&&SameImage()&&SameExitImage()&&Clean(O)&&
+   R->Image==mRaw.Image&&R->Identity==mRaw.Identity&&R->ExitImage==mRaw.ExitImage&&R->ExitIdentity==mRaw.ExitIdentity&&
+   !CompareMem(&O->Report,&mRaw.Clean,sizeof(mRaw.Clean))&&!CompareMem(&O->Config,&mRaw.Config,sizeof(mRaw.Config))))return FALSE;
+ if(mRaw.AuxOsMode)
+   return mRaw.AuxOsPayload!=NULL&&mRaw.AuxOsBytes!=0&&
+     (CONST VOID *)mRaw.Token==mRaw.AuxOsPayload&&(CONST VOID *)R->Token==mRaw.AuxOsPayload;
+ return mRaw.Adapter.Taken&&!mRaw.Adapter.Consumed&&!mRaw.Adapter.Retained&&!mRaw.Adapter.ReleaseAttempted&&
   mRaw.Adapter.ActiveLoan==mRaw.Loan&&mRaw.Token==&mRaw.Adapter&&mRaw.Adapter.Owned==mRaw.View;
 }
 STATIC VOID __attribute__((naked,noreturn)) RawEnter(UINT64 Tree,UINT64 Entry){
@@ -281,16 +284,14 @@ STATIC EFI_STATUS AuxOsMemory(CONST VOID *Fdt,VOID *Tree,UINT64 Kernel,UINT64 Ke
   return EFI_SUCCESS;
 }
 
-BOOLEAN PianoRawLinuxEmbeddedPrepared(EFI_HANDLE Image) {
-  return Image!=NULL && Image==mEmbeddedPreparedImage;
-}
-
-EFI_STATUS PianoRawLinuxBootEmbeddedAuxOs(EFI_HANDLE Image,EFI_SYSTEM_TABLE *SystemTable,
-  CONST VOID *Fdt,CONST VOID *Aux,UINTN AuxBytes,CONST UINT8 *AuxSha256,EFI_STATUS (*ArmExit)(EFI_HANDLE)) {
-  DEBUG((DEBUG_WARN,"PIANO_AUXOS_ENTRY bytes=%lu\n",(UINT64)AuxBytes));
-  if(Image==NULL || SystemTable==NULL || SystemTable->BootServices!=gBS || Fdt==NULL || Aux==NULL || AuxBytes<sizeof(PIANO_EMBEDDED_AUX) ||
-     AuxSha256==NULL || ArmExit==NULL)return EFI_INVALID_PARAMETER;
-  if(mEmbeddedPreparedImage!=NULL)return EFI_ALREADY_STARTED;
+EFI_STATUS PianoRawLinuxPrepareAuxOs(PIANO_PRODUCT_OWNERS *O,EFI_HANDLE Image,EFI_HANDLE ExitImage,
+  CONST VOID *Fdt,CONST VOID *Aux,UINTN AuxBytes,CONST UINT8 *AuxSha256,
+  CONST PIANO_RAW_LINUX_REPORT **Out) {
+  if(Out==NULL)return EFI_INVALID_PARAMETER;*Out=NULL;
+  if(O==NULL || Image==NULL || ExitImage==NULL || Fdt==NULL || Aux==NULL || AuxBytes<sizeof(PIANO_EMBEDDED_AUX) ||
+     AuxSha256==NULL)return EFI_INVALID_PARAMETER;
+  if(!Live() || mRaw.Prepared || mRaw.AuxOsMode || !SameImage())return EFI_ACCESS_DENIED;
+  if(!Clean(O))return EFI_ACCESS_DENIED;
   UINT64 El;__asm__ volatile("mrs %0, CurrentEL":"=r"(El));if(El!=4)return EFI_UNSUPPORTED;
   STATIC CONST UINT8 Magic[16]="SUNUEFI-AUXv1";
   PIANO_EMBEDDED_AUX H;CopyMem(&H,Aux,sizeof(H));
@@ -301,14 +302,17 @@ EFI_STATUS PianoRawLinuxBootEmbeddedAuxOs(EFI_HANDLE Image,EFI_SYSTEM_TABLE *Sys
      H.RamdiskOffset%4096 || H.DtbOffset%4096 || H.RamdiskOffset>AuxBytes ||
      H.KernelPackedBytes>AuxBytes-H.HeaderBytes || H.RamdiskBytes>AuxBytes-H.RamdiskOffset ||
      H.DtbBytes>AuxBytes-H.DtbOffset || H.Cmdline[1535] || H.ExtraCmdline[511])return EFI_COMPROMISED_DATA;
-#ifndef PIANO_PRODUCT_AUX_OS_BYTES
-  return EFI_UNSUPPORTED;
-#else
   UINT8 FullSha[32];
-  if(AuxBytes!=PIANO_PRODUCT_AUX_OS_BYTES || !Sha256HashAll(Aux,AuxBytes,FullSha) ||
-     CompareMem(FullSha,AuxSha256,32) || CompareMem(FullSha,mPianoProductAuxOsSha256,32))return EFI_SECURITY_VIOLATION;
-#endif
-  (VOID)PianoProductBootLogMessage(L"正在启动 AuxOS",L"载荷校验完成，准备解压内核",EFI_SUCCESS,FALSE);
+  if(!Sha256HashAll(Aux,AuxBytes,FullSha) || CompareMem(FullSha,AuxSha256,32))return EFI_SECURITY_VIOLATION;
+  EFI_LOADED_IMAGE_PROTOCOL *ExitLoaded=NULL;
+  EFI_STATUS E=gBS->HandleProtocol(ExitImage,&gEfiLoadedImageProtocolGuid,(VOID **)&ExitLoaded);
+  if(!Live())return EFI_ABORTED;
+  if(E!=EFI_SUCCESS)return E;
+  if(ExitLoaded==NULL || ExitLoaded->Revision<EFI_LOADED_IMAGE_PROTOCOL_REVISION ||
+     ExitLoaded->ImageBase==NULL || !ExitLoaded->ImageSize ||
+     ExitLoaded->ImageSize>MAX_UINTN-(UINTN)ExitLoaded->ImageBase ||
+     ExitLoaded->SystemTable!=mRaw.SystemTable || ExitLoaded->ImageCodeType!=EfiLoaderCode ||
+     ExitLoaded->ImageDataType!=EfiLoaderData)return EFI_COMPROMISED_DATA;
   CONST UINT8 *Packed=(CONST UINT8 *)Aux+H.HeaderBytes;
   CONST UINT8 *Ramdisk=(CONST UINT8 *)Aux+H.RamdiskOffset;
   CONST UINT8 *Dtb=(CONST UINT8 *)Aux+H.DtbOffset;
@@ -326,9 +330,8 @@ EFI_STATUS PianoRawLinuxBootEmbeddedAuxOs(EFI_HANDLE Image,EFI_SYSTEM_TABLE *Sys
      Overlap(RAW_INITRD,H.RamdiskBytes,SourceTree,SourceTreeBytes) ||
      Overlap(Address,H.KernelSpan,RAW_DTB,Capacity) || Overlap(Address,H.KernelSpan,RAW_INITRD,H.RamdiskBytes) ||
      Overlap(RAW_DTB,Capacity,RAW_INITRD,H.RamdiskBytes))return EFI_ACCESS_DENIED;
-
   UINT32 Decoded=0,ScratchBytes=0;
-  EFI_STATUS E=LzmaUefiDecompressGetInfo(Packed,(UINT32)H.KernelPackedBytes,&Decoded,&ScratchBytes);
+  E=LzmaUefiDecompressGetInfo(Packed,(UINT32)H.KernelPackedBytes,&Decoded,&ScratchBytes);
   if(E!=EFI_SUCCESS || Decoded!=H.KernelBytes || ScratchBytes==0 || ScratchBytes>0x100000)return EFI_COMPROMISED_DATA;
   (VOID)PianoProductBootLogMessage(L"正在解压 AuxOS",L"LZMA 内核正在写入保留内存",EFI_SUCCESS,FALSE);
   VOID *Scratch=AllocatePool(ScratchBytes);if(Scratch==NULL)return EFI_OUT_OF_RESOURCES;
@@ -336,7 +339,6 @@ EFI_STATUS PianoRawLinuxBootEmbeddedAuxOs(EFI_HANDLE Image,EFI_SYSTEM_TABLE *Sys
   FreePool(Scratch);if(E!=EFI_SUCCESS)return E;
   if(!Sha256HashAll((VOID *)(UINTN)Address,(UINTN)H.KernelBytes,Sha) || CompareMem(Sha,H.KernelSha,32))
     return EFI_SECURITY_VIOLATION;
-  (VOID)PianoProductBootLogMessage(L"AuxOS 内核已解压",L"正在准备 initrd 和设备树",EFI_SUCCESS,FALSE);
   if(H.KernelSpan>H.KernelBytes)ZeroMem((VOID *)(UINTN)(Address+H.KernelBytes),(UINTN)(H.KernelSpan-H.KernelBytes));
   CopyMem((VOID *)(UINTN)RAW_INITRD,Ramdisk,(UINTN)H.RamdiskBytes);
   VOID *Tree=(VOID *)(UINTN)RAW_DTB;
@@ -367,28 +369,17 @@ EFI_STATUS PianoRawLinuxBootEmbeddedAuxOs(EFI_HANDLE Image,EFI_SYSTEM_TABLE *Sys
   WriteBackInvalidateDataCacheRange((VOID *)(UINTN)Address,(UINTN)H.KernelSpan);
   WriteBackInvalidateDataCacheRange(Tree,Capacity);
   WriteBackInvalidateDataCacheRange((VOID *)(UINTN)RAW_INITRD,(UINTN)H.RamdiskBytes);
-  mEmbeddedPreparedImage=Image;
-  E=ArmExit(Image);
-  if(E!=EFI_SUCCESS){mEmbeddedPreparedImage=NULL;return E;}
-  (VOID)PianoProductBootLogMessage(L"正在交接 AuxOS",L"即将退出 Boot Services",EFI_SUCCESS,FALSE);
-
-  EFI_LOADED_IMAGE_PROTOCOL *Loaded=NULL;
-  E=gBS->HandleProtocol(Image,&gEfiLoadedImageProtocolGuid,(VOID **)&Loaded);
-  if(E!=EFI_SUCCESS || Loaded==NULL || Loaded->ImageBase==NULL || Loaded->ImageSize==0)return EFI_COMPROMISED_DATA;
-  UINTN Size=0,Key,DescriptorSize=0;UINT32 Version=0;
-  E=gBS->GetMemoryMap(&Size,NULL,&Key,&DescriptorSize,&Version);
-  if(E!=EFI_BUFFER_TOO_SMALL || !DescriptorSize || DescriptorSize>MAX_UINTN/16 || Size>MAX_UINTN-16*DescriptorSize)
-    return EFI_COMPROMISED_DATA;
-  UINTN MapCapacity=Size+16*DescriptorSize;
-  EFI_MEMORY_DESCRIPTOR *Map=AllocatePool(MapCapacity);if(Map==NULL)return EFI_OUT_OF_RESOURCES;
-  for(UINTN Attempt=0;Attempt<2;++Attempt) {
-    Size=MapCapacity;E=gBS->GetMemoryMap(&Size,Map,&Key,&DescriptorSize,&Version);if(E!=EFI_SUCCESS)return E;
-    E=gBS->ExitBootServices(Image,Key);
-    if(E==EFI_SUCCESS) {
-      WriteBackInvalidateDataCacheRange(Loaded->ImageBase,(UINTN)Loaded->ImageSize);
-      RawEnter(RAW_DTB,Address);
-    }
-    if(E!=EFI_INVALID_PARAMETER)return E;
-  }
-  return E;
+  PIANO_RAW_LINUX_REPORT R={.Revision=1,.Epoch=1,.Kernel=Address,.KernelBytes=H.KernelBytes,.KernelSpan=H.KernelSpan,
+    .Dtb=RAW_DTB,.DtbBytes=FdtTotalSize(Tree),.Initrd=RAW_INITRD,.InitrdBytes=H.RamdiskBytes,
+    .Image=Image,.Identity=mRaw.Identity,.Token=(VOID *)Aux,
+    .ExitImage=ExitImage,.ExitIdentity=ExitLoaded};
+  if(!Sha256HashAll((VOID *)(UINTN)Address,(UINTN)H.KernelBytes,R.KernelSha) ||
+     !Sha256HashAll((VOID *)(UINTN)RAW_INITRD,(UINTN)H.RamdiskBytes,R.InitrdSha) ||
+     !Sha256HashAll(Tree,(UINTN)R.DtbBytes,R.DtbSha))return EFI_SECURITY_VIOLATION;
+  mRaw.Report=R;mRaw.Owners=O;mRaw.Clean=O->Report;mRaw.Config=O->Config;
+  mRaw.AuxOsMode=TRUE;mRaw.AuxOsPayload=Aux;mRaw.AuxOsBytes=AuxBytes;mRaw.Token=(VOID *)Aux;
+  mRaw.Prepared=TRUE;*Out=&mRaw.Report;
+  DEBUG((DEBUG_WARN,"PIANO_AUXOS_ESP_READY kernel=%lx span=%lu dtb=%lx bytes=%lu initrd=%lx bytes=%lu owners_clean=1\n",
+    R.Kernel,R.KernelSpan,R.Dtb,R.DtbBytes,R.Initrd,R.InitrdBytes));
+  return EFI_SUCCESS;
 }

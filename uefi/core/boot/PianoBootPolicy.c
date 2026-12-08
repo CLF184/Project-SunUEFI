@@ -439,12 +439,15 @@ Done:
   return S;
 }
 EFI_STATUS PianoBootPolicySetStartupTarget(UINT32 Target) {
-  if(Target>3)return EFI_INVALID_PARAMETER;
+  if(Target>4)return EFI_INVALID_PARAMETER;
   if(!mReport.Initialized || !mReport.ProtocolInstalled)return EFI_NOT_READY;
   if(mStartupWindowUsed || mStartupWindow || mReport.Pumping || mReport.Dispatching || mReport.Retained)return EFI_ACCESS_DENIED;
   EFI_STATUS S=AtApp();if(S!=EFI_SUCCESS)return S;
-  if(Target)mReport.StartupDefaultAction=Target==3?PIANO_PRODUCT_ACTION_SETUP:
-    Target==2?PIANO_PRODUCT_ACTION_REQUEST_BOOT_STABLE:PIANO_PRODUCT_ACTION_SIMPLEINIT;
+  // Target 4 is the early selector's WINDOWS choice. It reuses the boot latch
+  // so the owner ledger retires UFS and storage before the AuxOS handoff; the
+  // Core chooses the AuxOS payload instead of the installed Linux image.
+  if(Target)mReport.StartupDefaultAction=(Target==2||Target==4)?PIANO_PRODUCT_ACTION_REQUEST_BOOT_STABLE:
+    Target==3?PIANO_PRODUCT_ACTION_SETUP:PIANO_PRODUCT_ACTION_SIMPLEINIT;
   return EFI_SUCCESS;
 }
 EFI_STATUS PianoBootPolicySetUsbStartupFailure(CONST VOID *Fdt,CONST PIANO_SMMU_RETIRED_USB_PROOF *Proof) {

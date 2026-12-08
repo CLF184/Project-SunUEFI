@@ -229,12 +229,4 @@ EFI_STATUS PianoProductReleaseSimpleInit(CONST PIANO_PRODUCT_PAYLOAD_VIEW *View)
   mLoaned=FALSE;ZeroMem(&mView,sizeof(mView));mFdt=NULL;mAux=NULL;mAuxBytes=0;
   ZeroMem(mAuxSha,sizeof(mAuxSha));mInitrdStart=mInitrdEnd=0;return EFI_SUCCESS;
 }
-EFI_STATUS PianoProductPayloadGetAuxOs(CONST PIANO_PRODUCT_PAYLOAD_VIEW *View,CONST VOID **Data,
-  UINTN *Bytes,CONST UINT8 **Sha256) {
-  if(Data==NULL || Bytes==NULL || Sha256==NULL)return EFI_INVALID_PARAMETER;
-  *Data=NULL;*Bytes=0;*Sha256=NULL;
-  EFI_STATUS Status=PianoProductValidateSimpleInit(View);if(Status!=EFI_SUCCESS)return Status;
-  if(mAux==NULL || !mAuxBytes || mBootTarget!=4)return EFI_NOT_FOUND;
-  *Data=mAux;*Bytes=mAuxBytes;*Sha256=mAuxSha;return EFI_SUCCESS;
-}
 UINT32 PianoProductPayloadBootTarget(VOID) {return mBootTarget;}
