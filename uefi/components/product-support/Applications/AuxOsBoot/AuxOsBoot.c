@@ -51,8 +51,18 @@ STATIC BOOLEAN Destination(CONST EFI_LOADED_IMAGE_PROTOCOL *L,UINT64 A,UINTN N){
     A>=Map[I].Address&&A-Map[I].Address<Map[I].Length&&N<=Map[I].Length-(A-Map[I].Address))return TRUE;
   return FALSE;
 }
+// Android DTBs name the node memory@<base>, not /memory. Accept both forms.
+STATIC INT32 FindMemory(CONST VOID *Fdt){
+  INT32 Node=FdtPathOffset(Fdt,"/memory");
+  if(Node>=0)return Node;
+  for(INT32 Child=FdtFirstSubnode(Fdt,0);Child>=0;Child=FdtNextSubnode(Fdt,Child)){
+    INT32 Length=0;CONST CHAR8 *Name=FdtGetName(Fdt,Child,&Length);
+    if(Name&&(!AsciiStrCmp(Name,"memory")||!AsciiStrnCmp(Name,"memory@",7)))return Child;
+  }
+  return -1;
+}
 // AuxOS ships a placeholder memory node. Keep its device/reserved-memory
-// topology and replace only /memory/reg with the validated current boot map.
+// topology and replace only the memory reg property with the validated map.
 STATIC EFI_STATUS AuxMemory(CONST VOID *Fdt,VOID *Tree,UINT64 Kernel,UINT64 KernelBytes,
   UINTN DtbBytes,UINT64 InitrdBytes){
   CONST VOID *Trees[]={Fdt,Tree};
@@ -63,7 +73,7 @@ STATIC EFI_STATUS AuxMemory(CONST VOID *Fdt,VOID *Tree,UINT64 Kernel,UINT64 Kern
     CONST VOID *SizeCells=FdtGetProp(Trees[I],0,"#size-cells",&Bytes);
     if(!SizeCells||Bytes!=4||ReadUnaligned32(SizeCells)!=SwapBytes32(2))return EFI_UNSUPPORTED;
   }
-  INT32 Source=FdtPathOffset(Fdt,"/memory"),Target=FdtPathOffset(Tree,"/memory"),Bytes;
+  INT32 Source=FindMemory(Fdt),Target=FindMemory(Tree),Bytes;
   if(Source<0||Target<0)return EFI_NOT_FOUND;
   CONST UINT8 *Reg=FdtGetProp(Fdt,Source,"reg",&Bytes);
   if(!Reg||Bytes<=0||Bytes%16)return EFI_COMPROMISED_DATA;

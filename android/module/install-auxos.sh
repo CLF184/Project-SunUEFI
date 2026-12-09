@@ -52,7 +52,7 @@ result=$("$tool" generate "$image" "$template" "$out") || {
   echo 'AuxOS EFI 生成失败，请确认镜像是 Android boot v0。' >&2; exit 1;
 }
 esp=$(piano_find_esp) || { echo '未找到 SunUEFI ESP 分区，请先创建或安装启动镜像。' >&2; exit 1; }
-mount -t vfat -o rw,nosuid,nodev,uid=0,gid=0,fmask=0077,dmask=0077,context=u:object_r:system_file:s0 \
+mount -t vfat -o rw,nosuid,nodev,uid=0,gid=0,fmask=0077,dmask=0077 \
   "$esp" "$mnt" 2>/dev/null || { echo '无法挂载 ESP 分区。' >&2; exit 1; }
 mounted=true
 mkdir -p "$mnt/EFI/AuxiliaryOS" || { echo '无法创建 ESP 目录。' >&2; exit 1; }
