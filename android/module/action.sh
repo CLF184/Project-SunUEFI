@@ -20,7 +20,7 @@ operation=${1:-status}
 target=${2:-}
 case "$operation" in
   status) [ -z "$target" ] || exit 2 ;;
-  preview|request) case "$target" in android|uefi|linux|setup) ;; *) exit 2 ;; esac ;;
+  preview|request) case "$target" in android|uefi|linux|setup|windows) ;; *) exit 2 ;; esac ;;
   *) exit 2 ;;
 esac
 if [ ! -f "$MODPATH/module-policy.sh" ] || [ ! -x "$MODPATH/bin/piano-boot-repack" ]; then
@@ -37,6 +37,7 @@ if [ "$operation" = status ]; then
     --active-slot "$slot" --installed-state "$MODPATH/install-state.json" --json --read-only
 else
   [ "$target" != linux ] || piano_linux_available || exit 2
+  [ "$target" != windows ] || piano_auxos_available || exit 2
   if [ "$operation" = request ]; then
     # A future bridge must collect explicit user confirmation, then pass this bounded token.
     [ "${3:-}" = --confirm ] && [ "$#" = 3 ] || exit 2

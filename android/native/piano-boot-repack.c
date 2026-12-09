@@ -31,7 +31,6 @@ static const unsigned char split_magic[16] = "SUNUEFI-SPLITv1";
 static const unsigned char catalog_magic[16] = "SUNUEFI-RSTRv1";
 static const unsigned char request_magic[16] = "SUNUEFI-NEXTv1";
 static const unsigned char app_magic[16] = "SUNUEFI-APPv1";
-static const unsigned char app_v2_magic[16] = "SUNUEFI-APPv2";
 struct blob { unsigned char *data; size_t size; };
 struct avb {
   const unsigned char *descriptors;
@@ -244,27 +243,11 @@ static void initial_request(unsigned char *p, const unsigned char app_sha[32]) {
 }
 static void check_app(const struct blob *app) {
   unsigned char hash[32];
-  if (app->size >= 64 && !memcmp(app->data, app_magic, 16)) {
-    require(le32(app->data + 16) == 1 && le32(app->data + 20) == 64 &&
-            le64(app->data + 24) == app->size - 64, "invalid APPv1 envelope");
-    sha(app->data + 64, app->size - 64, hash);
-    require(!memcmp(hash, app->data + 32, 32), "APPv1 payload hash mismatch");
-    return;
-  }
-  require(app->size >= 128 && !memcmp(app->data, app_v2_magic, 16) &&
-          le32(app->data + 16) == 2 && le32(app->data + 20) == 128,
-          "invalid APPv2 envelope");
-  uint64_t app_bytes = le64(app->data + 24), aux_offset = le64(app->data + 64);
-  uint64_t aux_bytes = le64(app->data + 72);
-  require(le32(app->data + 112) == 1 && le32(app->data + 116) == 0 &&
-          app_bytes >= 4096 && app_bytes <= 64u * 1024u * 1024u &&
-          aux_offset >= 128 + app_bytes && aux_bytes >= 4096 &&
-          aux_offset <= app->size && aux_bytes <= app->size - aux_offset &&
-          aux_offset + aux_bytes == app->size, "invalid APPv2 dimensions");
-  sha(app->data + 128, (size_t)app_bytes, hash);
-  require(!memcmp(hash, app->data + 32, 32), "APPv2 SimpleInit hash mismatch");
-  sha(app->data + aux_offset, (size_t)aux_bytes, hash);
-  require(!memcmp(hash, app->data + 80, 32), "APPv2 AuxOS hash mismatch");
+  require(app->size >= 64 && !memcmp(app->data, app_magic, 16) &&
+          le32(app->data + 16) == 1 && le32(app->data + 20) == 64 &&
+          le64(app->data + 24) == app->size - 64, "invalid APPv1 envelope");
+  sha(app->data + 64, app->size - 64, hash);
+  require(!memcmp(hash, app->data + 32, 32), "APPv1 payload hash mismatch");
 }
 static size_t sparse_tail(const struct blob *source, size_t from, unsigned char *dst, uint64_t *count) {
   size_t used = 0; *count = 0;
@@ -637,7 +620,7 @@ static struct request_state read_requests(const struct blob *b, const unsigned c
     require(!nonzero(p + 64, PAGE - 64), "unexpected data in owned NEXT page padding");
     r.sequence[i] = le64(p + 24); r.target[i] = le32(p + 32);
     r.valid[i] = !memcmp(p, request_magic, 16) && le32(p + 16) == 1 && le32(p + 20) == 64 &&
-      r.target[i] <= PIANO_BOOT_REQUEST_SETUP && (r.sequence[i] || !r.target[i]) &&
+      r.target[i] <= PIANO_BOOT_REQUEST_WINDOWS && (r.sequence[i] || !r.target[i]) &&
       !memcmp(p + 40, m + 96, 16) && !nonzero(p + 56, 8) && le32(p + 36) == PianoBootRequestCrc32(p);
   }
   require(r.valid[0] || r.valid[1], "both owned request CRC/generation records are invalid");
@@ -661,6 +644,7 @@ static unsigned target_number(const char *target) {
   if (!strcmp(target, "uefi") || !strcmp(target, "menu")) return PIANO_BOOT_REQUEST_UEFI_MENU;
   if (!strcmp(target, "linux")) return PIANO_BOOT_REQUEST_LINUX;
   if (!strcmp(target, "setup")) return PIANO_BOOT_REQUEST_SETUP;
+  if (!strcmp(target, "windows")) return PIANO_BOOT_REQUEST_WINDOWS;
   fail("unknown persistent request target"); return 0;
 }
 static unsigned update_request(struct blob *b, const unsigned char *m, unsigned target) {

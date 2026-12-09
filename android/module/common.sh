@@ -55,6 +55,15 @@ piano_linux_available() {
     piano_fail "Linux requires an installed SunUEFI ESP and sunuefi_root pair."; return 1;
   }
 }
+piano_auxos_available() (
+  esp=$(piano_find_esp) || exit 1
+  dir=$(mktemp -d "$MODPATH/.esp-auxos.XXXXXX") || exit 2
+  mounted=false
+  trap '[ "$mounted" = false ] || umount "$dir"; rmdir "$dir"' EXIT
+  mount -t vfat -o ro,nosuid,nodev,noexec "$esp" "$dir" 2>/dev/null || exit 2
+  mounted=true
+  [ -f "$dir/EFI/AuxiliaryOS/AuxOsBoot.efi" ] || exit 1
+)
 piano_android_grow_ready() (
   tool=${MODDIR:-${MODPATH:-}}/bin/piano-resize-f2fs
   [ -x "$tool" ] && "$tool" early-status >/dev/null 2>&1 || return 1

@@ -26,7 +26,7 @@ static int Valid(const uint8_t *P, const uint8_t Generation[16], uint64_t *Seque
     Nonzero |= Generation[I];
   }
   if (!Nonzero || Le32(P + 16) != 1 || Le32(P + 20) != PIANO_BOOT_REQUEST_RECORD_BYTES ||
-      Le32(P + 32) > PIANO_BOOT_REQUEST_SETUP || Le32(P + 36) != PianoBootRequestCrc32(P)) return 0;
+      Le32(P + 32) > PIANO_BOOT_REQUEST_WINDOWS || Le32(P + 36) != PianoBootRequestCrc32(P)) return 0;
   for (I = 56; I < 64; ++I) if (P[I]) return 0;
   *Sequence = Le64(P + 24); *Target = Le32(P + 32);
   return *Sequence || *Target == PIANO_BOOT_REQUEST_NONE;

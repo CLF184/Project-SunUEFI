@@ -17,7 +17,7 @@ button:focus-visible,summary:focus-visible { outline:3px solid #92c7c1; outline-
 .health { margin-left:auto; font-size:13px; }
 .boot-card { padding:28px; border-radius:28px; background:linear-gradient(145deg,#fff,#fcfcfd); box-shadow:0 4px 24px #24364a04,inset 0 1px 0 #fff; }
 fieldset { padding:0; margin:0; border:0; min-width:0; }
-.routes { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+.routes { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; }
 .route { position:relative; cursor:pointer; }
 .route input { position:absolute; opacity:0; width:1px; height:1px; }
 .route-content { display:flex; align-items:center; gap:14px; min-height:110px; padding:20px; border:2px solid transparent; background:#f3f4f6; border-radius:22px; transition:background-color .16s,border-color .16s; }
@@ -28,6 +28,7 @@ fieldset { padding:0; margin:0; border:0; min-width:0; }
 .android-icon svg .eyes { stroke-width:2.6; stroke:#fff; }
 .android-icon svg { fill:var(--accent); }
 .uefi-icon svg { stroke:#666497; }
+.windows-icon svg { stroke:#2f6fb3; }
 .route-copy { display:flex; flex-direction:column; gap:6px; }
 .route-copy strong { font-size:20px; font-weight:600; }
 .route-copy small { font-size:13px; color:var(--muted); }
@@ -67,7 +68,7 @@ dialog p { color:var(--muted); font-size:15px; line-height:1.7; }
 .dialog-actions .primary { background:#167d70; color:#fff; font-size:16px; }
 .visually-hidden { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
 [hidden] { display:none!important; }
-@media(max-width:540px) { main { padding:24px 18px; } .boot-card { padding:22px; } .route-content { padding:16px 12px; min-height:124px; flex-wrap:wrap; gap:10px; } .route-icon { width:38px; height:38px; border-radius:12px; } .route-copy { width:calc(100% - 48px); } .radio-mark { position:absolute; right:14px; top:15px; width:17px; height:17px; } .route-copy strong { font-size:18px; } .route-copy small { font-size:12px; } .tool { padding:20px; } }
+@media(max-width:540px) { main { padding:24px 18px; } .boot-card { padding:22px; } .routes { grid-template-columns:1fr; } .route-content { padding:16px 12px; min-height:124px; flex-wrap:wrap; gap:10px; } .route-icon { width:38px; height:38px; border-radius:12px; } .route-copy { width:calc(100% - 48px); } .radio-mark { position:absolute; right:14px; top:15px; width:17px; height:17px; } .route-copy strong { font-size:18px; } .route-copy small { font-size:12px; } .tool { padding:20px; } }
 @media(prefers-reduced-motion:reduce) { *,*::before,*::after { transition:none!important; } }
 
 /* Full-page destinations: a rail on landscape tablets, a bar in portrait. */

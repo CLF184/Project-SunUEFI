@@ -10,6 +10,7 @@
 #define PIANO_BOOT_REQUEST_UEFI_MENU 1U
 #define PIANO_BOOT_REQUEST_LINUX 2U
 #define PIANO_BOOT_REQUEST_SETUP 3U
+#define PIANO_BOOT_REQUEST_WINDOWS 4U
 
 /* Reads one 64-byte record; its stored CRC field at 36 is treated as zero. */
 uint32_t PianoBootRequestCrc32(const void *Record);

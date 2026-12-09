@@ -34,13 +34,14 @@ piano_quick_status() {
   wrapped=false; route=unknown; destination=unknown; chosen=null; sequence=null
   request_status=unavailable
   if info=$("$request" status --device "$bootdev" 2>/dev/null); then
-    chosen=$(printf '%s\n' "$info" | sed -n 's/.*"target":\([0-3]\).*/\1/p')
+    chosen=$(printf '%s\n' "$info" | sed -n 's/.*"target":\([0-4]\).*/\1/p')
     sequence=$(printf '%s\n' "$info" | sed -n 's/.*"sequence":\([0-9]*\).*/\1/p')
     case "$chosen" in
       0) route=android; destination=menu ;;
       1) route=uefi; destination=menu ;;
       2) route=uefi; destination=linux ;;
       3) route=uefi; destination=setup ;;
+      4) route=windows; destination=windows ;;
       *) echo 'Cannot read the current boot selection.' >&2; return 2 ;;
     esac
     wrapped=true; request_status=ok
@@ -108,6 +109,7 @@ case "$operation" in
     if printf '%s\n' "$info" | grep -q '"request_status":"ok"'; then
       case "$info" in
        *'"route":"android"'*) echo 'Boot selection: Android' ;;
+       *'"route":"windows"'*) echo 'Boot selection: Windows' ;;
        *'"destination":"linux"'*) echo 'Boot selection: UEFI → Linux' ;;
        *'"destination":"setup"'*) echo 'Boot selection: UEFI → Firmware settings' ;;
        *) echo 'Boot selection: UEFI menu' ;;
@@ -122,6 +124,7 @@ case "$operation" in
     if printf '%s\n' "$info" | grep -q '"request_status":"ok"'; then
       case "$info" in
        *'"route":"android"'*) echo '启动选择：Android' ;;
+       *'"route":"windows"'*) echo '启动选择：Windows' ;;
        *'"destination":"linux"'*) echo '启动选择：UEFI → Linux' ;;
        *'"destination":"setup"'*) echo '启动选择：UEFI → 固件设置' ;;
        *) echo '启动选择：UEFI 菜单' ;;
@@ -147,12 +150,20 @@ case "$operation" in
   # creation; checking boot must not silently change installation metadata.
   exec "$repack" status --boot-device "$bootdev" --active-slot "$slot" --policy "$policy" ;;
  switch)
-  case "$target" in android|uefi|linux) ;; setup) echo "固件设置的一次性入口尚未启用。" >&2; exit 2 ;; *) exit 2 ;; esac
+  case "$target" in android|uefi|linux|windows) ;; setup) echo "固件设置的一次性入口尚未启用。" >&2; exit 2 ;; *) exit 2 ;; esac
   [ "$target" != linux ] || piano_installed_linux || {
    if [ "$?" -eq 1 ]; then
     echo '未找到已安装的 Linux 启动文件，请先完成 Linux 安装。' >&2
    else
     echo '暂时无法读取 Linux 启动分区，请检查存储状态后再试。' >&2
+   fi
+   exit 2
+  }
+  [ "$target" != windows ] || piano_auxos_available || {
+   if [ "$?" -eq 1 ]; then
+    echo '未找到 ESP 上的 Windows 启动应用，请先在维护页安装 AuxOS。' >&2
+   else
+    echo '暂时无法读取 SunUEFI ESP，请检查存储状态后再试。' >&2
    fi
    exit 2
   }
