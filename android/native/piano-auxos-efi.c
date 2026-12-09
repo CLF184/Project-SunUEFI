@@ -22,7 +22,7 @@
 #define AUX_ALIGN 4096u
 #define AUX_VERSION 2u
 #define MAX_KERNEL (64u * 1024u * 1024u)
-#define MAX_DTB (2u * 1024u * 1024u)
+#define MAX_DTB 0x1F0000u
 #define MAX_RAMDISK (16u * 1024u * 1024u)
 
 struct blob { unsigned char *data; size_t size; };

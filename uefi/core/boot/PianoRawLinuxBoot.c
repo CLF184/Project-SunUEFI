@@ -5,12 +5,7 @@
 #include "PianoRtcOffset.h"
 #include "PianoProductBootObjects.h"
 #include "PianoProductMemory.h"
-#include "PianoProductBootLog.h"
 #include "PianoFastbootDownloadBlob.h"
-#ifndef PIANO_PRODUCT_PAYLOAD_DIGEST_HEADER
-#define PIANO_PRODUCT_PAYLOAD_DIGEST_HEADER "PianoProductSimpleInitDigest.h"
-#endif
-#include PIANO_PRODUCT_PAYLOAD_DIGEST_HEADER
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
@@ -21,21 +16,6 @@
 #include <Library/CacheMaintenanceLib.h>
 #include <Library/DebugLib.h>
 #include <Library/TimerLib.h>
-
-RETURN_STATUS EFIAPI LzmaUefiDecompressGetInfo(IN CONST VOID *Source,IN UINT32 SourceSize,
-  OUT UINT32 *DestinationSize,OUT UINT32 *ScratchSize);
-RETURN_STATUS EFIAPI LzmaUefiDecompress(IN CONST VOID *Source,IN UINTN SourceSize,
-  IN OUT VOID *Destination,IN OUT VOID *Scratch);
-#pragma pack(1)
-typedef struct {
-  UINT8 Magic[16];UINT32 Version,HeaderBytes;
-  UINT64 KernelBytes,KernelPackedBytes,RamdiskOffset,RamdiskBytes,DtbOffset,DtbBytes;
-  UINT64 KernelOffset,KernelSpan;
-  UINT32 KernelAddress,RamdiskAddress,TagsAddress,PageSize;
-  UINT8 KernelSha[32],PackedSha[32],RamdiskSha[32],DtbSha[32],SourceSha[32];
-  CHAR8 Cmdline[1536],ExtraCmdline[512];
-} PIANO_EMBEDDED_AUX;
-#pragma pack()
 
 #define RAW_KERNEL 0xA8000000ULL
 #define RAW_DTB 0xB0000000ULL

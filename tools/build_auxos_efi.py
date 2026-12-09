@@ -2,7 +2,8 @@
 """Append an AuxiliaryOS boot image to the AuxOsBoot EFI loader.
 
 The resulting single .efi contains the loader and the SUNUEFI-AUXv1 payload.
-SunUEFI copies it to the ESP and starts it directly; no auxos.bin is read.
+The product build does not run this step; the tablet generates the file from
+the image the user selects in the WebUI. This tool is the PC equivalent.
 """
 import argparse
 import hashlib
@@ -99,7 +100,7 @@ def main():
         if not args.source.is_file():
             raise SystemExit('AuxiliaryOS source image is missing: ' + str(args.source))
         # ESP capacity is ample; keep the raw Image and skip the LZMA encoder.
-        payload, record = compact(args.source, None, compressed=False)
+        payload, record = compact(args.source)
         record['source'] = str(args.source)
     if not payload or len(payload) > 64 * 1024 * 1024:
         raise SystemExit('AuxOS payload size is invalid')

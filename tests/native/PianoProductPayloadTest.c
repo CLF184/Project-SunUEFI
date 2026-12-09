@@ -13,7 +13,7 @@ extern unsigned char *SHA256(const unsigned char *Data, size_t Bytes, unsigned c
 #include "../../uefi/core/product/PianoProductPayload.c"
 #include "../../uefi/core/usb/PianoFastbootBoot.c"
 static UINT64 handoff[64];UINTN PianoProductHostHandoffAddress;
-static UINT8 bank[32768];static UINT8 start_be[8],end_be[8],AuxFixture[4096];
+static UINT8 bank[32768];static UINT8 start_be[8],end_be[8];
 static EFI_MEMORY_REGION_DESCRIPTOR regions[4];static UINT8 region_count;
 static BOOLEAN bad_fdt,hash_failure;
 UINTN EFIAPI AsciiStrLen(CONST CHAR8 *S){return strlen(S);}
@@ -31,21 +31,17 @@ CONST VOID *EFIAPI FdtGetProp(CONST VOID *F,INT32 N,CONST CHAR8 *P,INT32 *L){ass
 static void be(UINT8 *P,UINT64 V){for(unsigned I=0;I<8;I++)P[I]=(UINT8)(V>>(56-8*I));}
 #define DIRECT_BASE 4096U
 #define SECOND_BASE 8192U
-#define IMAGE_DIRECT (DIRECT_BASE+sizeof(APP_HEADER_V2))
-#define IMAGE_SECOND (SECOND_BASE+sizeof(APP_HEADER_V2))
-#define APP_TOTAL ((UINT64)sizeof(APP_HEADER_V2)+PIANO_PRODUCT_SIMPLEINIT_BYTES+PIANO_PRODUCT_AUX_OS_BYTES)
+#define IMAGE_DIRECT (DIRECT_BASE+sizeof(APP_HEADER_V1))
+#define IMAGE_SECOND (SECOND_BASE+sizeof(APP_HEADER_V1))
+#define APP_TOTAL ((UINT64)sizeof(APP_HEADER_V1)+PIANO_PRODUCT_SIMPLEINIT_BYTES)
 static void init(const char *file){
   memset(handoff,0,sizeof(handoff));
   FILE *f=fopen(file,"rb");assert(f);memset(bank,0,sizeof(bank));
   assert(fread(bank+IMAGE_DIRECT,1,4096,f)==4096);assert(fgetc(f)==EOF);fclose(f);
-  memset(AuxFixture,0,sizeof(AuxFixture));memcpy(AuxFixture,"SUNUEFI-AUXv1",13);
   bank[7]=64; // Actual FdtTotalSize macro reads the big-endian header word.
-  APP_HEADER_V2 *h=(APP_HEADER_V2 *)(bank+DIRECT_BASE);
-  memcpy(h->Magic,mMagicV2,16);h->Version=2;h->HeaderBytes=sizeof(*h);h->AppBytes=4096;
-  memcpy(h->AppHash,mPianoProductSimpleInitSha256,32);h->AuxOffset=sizeof(*h)+4096;
-  h->AuxBytes=sizeof(AuxFixture);memcpy(h->AuxHash,mPianoProductAuxOsSha256,32);
-  h->AuxFormat=1;h->AuxFlags=0;
-  memcpy(bank+DIRECT_BASE+h->AuxOffset,AuxFixture,sizeof(AuxFixture));
+  APP_HEADER_V1 *h=(APP_HEADER_V1 *)(bank+DIRECT_BASE);
+  memcpy(h->Magic,mMagic,16);h->Version=1;h->HeaderBytes=sizeof(*h);h->AppBytes=4096;
+  memcpy(h->AppHash,mPianoProductSimpleInitSha256,32);
   memset(regions,0,sizeof(regions));region_count=2;strcpy(regions[0].Name,"BootHandoff");regions[0].Address=(UINTN)handoff;regions[0].Length=sizeof(handoff);
   strcpy(regions[1].Name,"Kernel");regions[1].Address=(UINTN)bank;regions[1].Length=sizeof(bank);
   handoff[0]=0x534E554546494448ULL;handoff[1]=(UINTN)bank;PianoProductHostHandoffAddress=(UINTN)handoff;
@@ -69,13 +65,9 @@ int main(int argc,char **argv){
   init(argv[1]);bad_fdt=TRUE;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_COMPROMISED_DATA);
   init(argv[1]);be(end_be,(UINTN)(bank+DIRECT_BASE));assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_BAD_BUFFER_SIZE);
   init(argv[1]);be(start_be,1);assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_BAD_BUFFER_SIZE);
-  init(argv[1]);((APP_HEADER_V2 *)(bank+DIRECT_BASE))->HeaderBytes=129;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SECURITY_VIOLATION);
-  init(argv[1]);((APP_HEADER_V2 *)(bank+DIRECT_BASE))->AppBytes=8192;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SECURITY_VIOLATION);
-  init(argv[1]);((APP_HEADER_V2 *)(bank+DIRECT_BASE))->AppHash[0]^=1;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SECURITY_VIOLATION);
-  init(argv[1]);((APP_HEADER_V2 *)(bank+DIRECT_BASE))->AuxFormat=2;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SECURITY_VIOLATION);
-  init(argv[1]);((APP_HEADER_V2 *)(bank+DIRECT_BASE))->AuxOffset=sizeof(APP_HEADER_V2);assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SECURITY_VIOLATION);
-  init(argv[1]);((APP_HEADER_V2 *)(bank+DIRECT_BASE))->AuxHash[0]^=1;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SECURITY_VIOLATION);
-  init(argv[1]);bank[DIRECT_BASE+sizeof(APP_HEADER_V2)+4096+700]^=1;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SECURITY_VIOLATION);
+  init(argv[1]);((APP_HEADER_V1 *)(bank+DIRECT_BASE))->HeaderBytes=129;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SECURITY_VIOLATION);
+  init(argv[1]);((APP_HEADER_V1 *)(bank+DIRECT_BASE))->AppBytes=8192;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SECURITY_VIOLATION);
+  init(argv[1]);((APP_HEADER_V1 *)(bank+DIRECT_BASE))->AppHash[0]^=1;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SECURITY_VIOLATION);
   init(argv[1]);hash_failure=TRUE;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SECURITY_VIOLATION);
   // Real ABL v3/v4 semantics: vendor prefix before generic APP, bootconfig tail.
   init(argv[1]);memmove(bank+SECOND_BASE,bank+DIRECT_BASE,(UINTN)APP_TOTAL);memset(bank+DIRECT_BASE,0xa5,4096);
@@ -84,7 +76,7 @@ int main(int argc,char **argv){
   assert(PianoProductValidateSimpleInit(&v)==EFI_SUCCESS);assert(PianoProductReleaseSimpleInit(&v)==EFI_SUCCESS);
   // Bogus matching text in vendor bytes cannot bypass version/digest/PE pins.
   init(argv[1]);memmove(bank+SECOND_BASE,bank+DIRECT_BASE,(UINTN)APP_TOTAL);memset(bank+DIRECT_BASE,0,4096);
-  memcpy(bank+DIRECT_BASE,mMagicV2,16);be(end_be,(UINTN)(bank+SECOND_BASE+APP_TOTAL));
+  memcpy(bank+DIRECT_BASE,mMagic,16);be(end_be,(UINTN)(bank+SECOND_BASE+APP_TOTAL));
   assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SUCCESS && v.Image==bank+IMAGE_SECOND);
   assert(PianoProductReleaseSimpleInit(&v)==EFI_SUCCESS);
   // Two completely valid copies are ambiguous and rejected.
@@ -130,15 +122,6 @@ int main(int argc,char **argv){
   assert(PianoProductReleaseSimpleInit(&v)==EFI_SUCCESS);
   embedded->BootTarget=0;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SECURITY_VIOLATION);
   embedded->BootTarget=5;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SECURITY_VIOLATION);
-  // APPv1 remains readable for previously packaged containers.
-  init(argv[1]);memmove(bank+DIRECT_BASE+sizeof(APP_HEADER_V1),bank+IMAGE_DIRECT,4096);
-  APP_HEADER_V1 *legacy=(APP_HEADER_V1 *)(bank+DIRECT_BASE);memset(legacy,0,sizeof(*legacy));
-  memcpy(legacy->Magic,mMagic,16);legacy->Version=1;legacy->HeaderBytes=sizeof(*legacy);legacy->AppBytes=4096;
-  memcpy(legacy->AppHash,mPianoProductSimpleInitSha256,32);
-  be(end_be,(UINTN)(bank+DIRECT_BASE+sizeof(*legacy)+4096));
-  assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SUCCESS && v.Image==bank+DIRECT_BASE+sizeof(*legacy));
-  assert(PianoProductValidateSimpleInit(&v)==EFI_SUCCESS && PianoProductPayloadBootTarget()==0);
-  assert(PianoProductReleaseSimpleInit(&v)==EFI_SUCCESS);
   init(argv[1]);mGeneration=MAX_UINTN;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_OUT_OF_RESOURCES);
-  puts("Product payload actual C: bounded handoff/FDT/APPv1+APPv2/digests/PE, stale loans and no-free release passed; no hardware.");return 0;
+  puts("Product payload actual C: bounded handoff/FDT/APPv1/digests/PE, stale loans and no-free release passed; no hardware.");return 0;
 }

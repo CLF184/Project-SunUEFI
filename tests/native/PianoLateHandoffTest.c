@@ -87,15 +87,14 @@ static EFI_STATUS EFIAPI Locate(EFI_GUID*G,VOID*Registration,VOID**Out){EFI_GUID
  if(!memcmp(G,&Expected,sizeof(*G))){assert(!mExitBootServicesCalled);++locates;*Out=Installed;return Installed?EFI_SUCCESS:EFI_NOT_FOUND;}
  return locate(G,Registration,Out);}
 static EFI_STATUS EFIAPI Handle(EFI_HANDLE H,EFI_GUID*G,VOID**Out){assert(H==Child&&G==&gEfiLoadedImageProtocolGuid&&!mExitBootServicesCalled);*Out=&mCurrentImage->Info;++handles;return EFI_SUCCESS;}
-static BOOLEAN EmbeddedPrepared;
 static BOOLEAN ExitResourcesReady(void){
-  return Late.EmbeddedMode?!Owners.Report.Initialized&&EmbeddedPrepared&&!Late.RetireCalls:Owners.Report.Clean;
+  return Owners.Report.Clean;
 }
 static EFI_STATUS EFIAPI TimerPeriod(EFI_TIMER_ARCH_PROTOCOL*This,UINT64 Period){assert(This==&Timer&&!Period&&ExitResourcesReady()&&Late.Phase==PianoExitClean);++timer_calls;return EFI_SUCCESS;}
 static EFI_STATUS EFIAPI Disable(EFI_CPU_ARCH_PROTOCOL*This){assert(This==&Cpu&&gMemoryMapTerminated&&ExitResourcesReady());++interrupt_calls;return EFI_SUCCESS;}
 VOID CoreNotifySignalList(CONST EFI_GUID*G){
   if(G==&gEfiEventBeforeExitBootServicesGuid){
-    BOOLEAN Prepared=Late.RawMode||Late.ResetMode||Late.EmbeddedMode;
+    BOOLEAN Prepared=Late.RawMode||Late.ResetMode;
     assert(!gWatchdogTimer||watchdog_calls==1);assert(ExitResourcesReady()&&Late.RetireCalls==(Prepared?0:1));
     ++before_events;if(Prepared)++mMemoryMapKey;
   }
@@ -119,17 +118,14 @@ static BOOLEAN InitrdAlive(VOID*C){assert(C==&Linux);return live;}
 static EFI_STATUS InitrdValidate(VOID*C,CONST PIANO_LINUX_MEMORY_PROOF*P){assert(C==&Linux&&P->BootEpoch==Late.Memory.BootEpoch);return EFI_SUCCESS;}
 static EFI_STATUS InitrdBuffer(VOID*C,CONST PIANO_LINUX_MEMORY_PROOF*P,CONST VOID*Producer,VOID*Owner,CONST VOID*Base,UINT64 Bytes){
  assert(C==&Linux&&P->BootEpoch==Late.Memory.BootEpoch&&Producer==Initrd&&Owner==Initrd&&Base==Initrd&&Bytes==sizeof(Initrd));return EFI_SUCCESS;}
-static BOOLEAN ValidateEmbedded(EFI_HANDLE Image){return Image==Child&&EmbeddedPrepared;}
 static void Setup(void){
  fresh();
- if(scenario!=42&&scenario!=43){
-  if((scenario>=21&&scenario<50)||scenario==58||scenario==72)without_usb();assert(PianoProductOwnersInitialize(&Owners,&Config)==EFI_SUCCESS);
-  Policy.RequestedCoreAction=(scenario==40||scenario==41)?PianoUsbServiceActionReboot:scenario>=24?PianoUsbServiceActionBoot:PianoUsbServiceActionContinue;
-  if(scenario==40||scenario==41)assert(PianoProductOwnersRequestUiReboot(&Owners)==EFI_SUCCESS);
-  else if(scenario>=24&&scenario<50)assert(PianoProductOwnersRequestFileBoot(&Owners,(VOID *)0x701,(VOID *)0x702)==EFI_SUCCESS);
-  else if(scenario>=50){ /* Actual EFI leaf is recorded at its first EBS. */ }
-  else assert(PianoProductOwnersRequestUiAction(&Owners,PianoUsbServiceActionContinue)==EFI_SUCCESS);
- }
+ if((scenario>=21&&scenario<50)||scenario==58||scenario==72)without_usb();assert(PianoProductOwnersInitialize(&Owners,&Config)==EFI_SUCCESS);
+ Policy.RequestedCoreAction=(scenario==40||scenario==41)?PianoUsbServiceActionReboot:scenario>=24?PianoUsbServiceActionBoot:PianoUsbServiceActionContinue;
+ if(scenario==40||scenario==41)assert(PianoProductOwnersRequestUiReboot(&Owners)==EFI_SUCCESS);
+ else if(scenario>=24&&scenario<50)assert(PianoProductOwnersRequestFileBoot(&Owners,(VOID *)0x701,(VOID *)0x702)==EFI_SUCCESS);
+ else if(scenario>=50){ /* Actual EFI leaf is recorded at its first EBS. */ }
+ else assert(PianoProductOwnersRequestUiAction(&Owners,PianoUsbServiceActionContinue)==EFI_SUCCESS);
  Bs.Hdr.Signature=EFI_BOOT_SERVICES_SIGNATURE;Bs.Hdr.HeaderSize=sizeof(Bs);
  Bs.InstallProtocolInterface=Install;Bs.UninstallProtocolInterface=Uninstall;Bs.HandleProtocol=Handle;Bs.LocateProtocol=Locate;
  SystemTable.BootServices=&Bs;gST=&SystemTable;
@@ -155,41 +151,18 @@ static VOID ReplayDiagnostic(void){
    efi_checks==Efi&&Calls==OwnerCalls&&livechecks==Live&&timer_calls==Timers&&!locks);
  diagnostic_logging=FALSE;gBS=Boot;live=WasLive;
 }
-int main(int argc,char**argv){assert(argc==2);scenario=strtoul(argv[1],NULL,10);assert(scenario<30||scenario==40||scenario==41||scenario==42||scenario==43||(scenario>=50&&scenario<=73));Setup();
+int main(int argc,char**argv){assert(argc==2);scenario=strtoul(argv[1],NULL,10);assert(scenario<30||scenario==40||scenario==41||(scenario>=50&&scenario<=73));Setup();
   BOOLEAN NestedRaw=scenario>=26&&scenario<=29;
   BOOLEAN RawCase=(scenario>=18&&scenario<=20)||(scenario>=24&&scenario<=29);
  PIANO_LATE_HANDOFF_ENV Env={.Context=&Late,.Services=&Bs,.SystemTable=&SystemTable,.ParentImage=Parent,.Owners=&Owners,
   .BootServicesAlive=Alive,.CheckMemory=Memory,.ValidateMemory=Validate,.FailStop=Fail};
   if(RawCase){if(!NestedRaw)Env.ParentImage=Child;Env.ValidateRaw=RawValidate;}
   if(scenario==40||scenario==41)Env.ParentImage=Child;
-  if(scenario>=42&&scenario<=43){Env.ParentImage=Child;Env.ValidateEmbedded=ValidateEmbedded;}
   if(scenario>=50){Env.ValidateEfiImage=EfiImage;NativeImage.Info.ParentHandle=(VOID*)0x3333;}
  assert(PianoLateHandoffInitialize(&Late,&Env)==EFI_SUCCESS&&Late.Phase==PianoExitUnarmed&&installs==1);
  assert(!Late.Diagnostic.EnterCalls&&!strcmp(Late.Diagnostic.Stage,"not-entered"));
  ReplayDiagnostic();
   locates=0;
-  if(scenario>=42&&scenario<=43){
-    assert(PianoLateHandoffArmEmbedded(&Late,Parent)==EFI_ACCESS_DENIED);
-    assert(PianoLateHandoffArmEmbedded(&Late,Child)==EFI_NOT_READY);
-    EmbeddedPrepared=TRUE;
-    Owners.Report.Initialized=TRUE;
-    assert(PianoLateHandoffArmEmbedded(&Late,Child)==EFI_NOT_READY);
-    Owners.Report.Initialized=FALSE;
-    assert(PianoLateHandoffArmEmbedded(&Late,Child)==EFI_SUCCESS&&Late.EmbeddedMode);
-    assert(PianoLateHandoffDisarm(&Late)==EFI_ACCESS_DENIED);
-    assert(CoreExitBootServices(Child,mMemoryMapKey)==EFI_INVALID_PARAMETER&&
-      Late.Phase==PianoExitClean&&before_events==1);
-    if(scenario==43){
-      EmbeddedPrepared=FALSE;
-      int Fatal=setjmp(jump);
-      if(!Fatal)CoreExitBootServices(Child,mMemoryMapKey);
-      assert(Fatal&&!gMemoryMapTerminated);
-      return 0;
-    }
-    assert(CoreExitBootServices(Child,mMemoryMapKey)==EFI_SUCCESS&&
-      gMemoryMapTerminated&&!Calls&&!memchecks&&!Late.RetireCalls);
-    return 0;
-  }
   if(scenario==51||scenario>=71)gWatchdogTimer=&Timer;
   if(scenario==73){
     int Fatal=setjmp(jump);

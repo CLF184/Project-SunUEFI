@@ -85,7 +85,7 @@ def verify(binary, image, template, output):
         raise ValueError('AuxOsBoot.efi size differs from its report')
     from build_auxos_efi import append_payload
     from package_auxos_boot import compact
-    payload, _ = compact(image, None, compressed=False)
+    payload, _ = compact(image)
     expected, layout = append_payload(template.read_bytes(), payload)
     if target.read_bytes() != expected:
         raise ValueError('Native converter differs from the Python converter')

@@ -75,9 +75,6 @@ STATIC BOOLEAN LateRaw(PIANO_LATE_HANDOFF *S){return S->RawMode&&S->Raw&&S->Env.
  !CompareMem(S->Raw,&S->RawSnapshot,sizeof(S->RawSnapshot))&&S->RawSnapshot.Epoch&&
  S->Env.ValidateRaw(S->Raw,S->Env.Owners,S->Env.ParentImage);}
 STATIC BOOLEAN LateReady(PIANO_LATE_HANDOFF *S){
- if(S->EmbeddedMode)
-   return S->Image==S->Env.ParentImage && !S->Env.Owners->Report.Initialized &&
-          S->Env.ValidateEmbedded && S->Env.ValidateEmbedded(S->Image);
  return LateClean(S) && (!S->RawMode || LateRaw(S));
 }
 STATIC EFI_STATUS EFIAPI LateObserve(PIANO_PRODUCT_EXIT_PROTOCOL *P,EFI_HANDLE Image,CONST EFI_LOADED_IMAGE_PROTOCOL *L,UINT64 *Epoch){
@@ -85,7 +82,7 @@ STATIC EFI_STATUS EFIAPI LateObserve(PIANO_PRODUCT_EXIT_PROTOCOL *P,EFI_HANDLE I
  if(S->Signature!=LATE_SIG||!Epoch||LateOverlap(Epoch,sizeof(*Epoch),S,sizeof(*S))||
     LateOverlap(Epoch,sizeof(*Epoch),S->Env.Owners,sizeof(*S->Env.Owners))||
     S->Retained||S->Phase!=PianoExitClean||S->Busy||!LateIdentity(S,Image,L)||!LateReady(S))return EFI_COMPROMISED_DATA;
-  *Epoch=S->RawMode?S->RawSnapshot.Epoch:(S->ResetMode||S->EmbeddedMode)?1:S->Memory.BootEpoch;
+  *Epoch=S->RawMode?S->RawSnapshot.Epoch:S->ResetMode?1:S->Memory.BootEpoch;
   return EFI_SUCCESS; // no BS, HAL or provider lookup
 }
 STATIC VOID EFIAPI LateFail(PIANO_PRODUCT_EXIT_PROTOCOL *P,EFI_STATUS E){
@@ -118,7 +115,7 @@ STATIC EFI_STATUS LateRefuseBeforeRetire(PIANO_LATE_HANDOFF *S,EFI_STATUS Status
  // systemd-boot may keep running and unload this failed kernel before trying
  // another entry. Cancel only an untouched EFI request, while its identity is
  // still live; the first device retirement makes failure terminal instead.
- if(!S->RetireCalls&&!S->RawMode&&!S->ResetMode&&!S->EmbeddedMode&&S->Env.Owners->Report.Origin==PianoProductRequestEfi){
+ if(!S->RetireCalls&&!S->RawMode&&!S->ResetMode&&S->Env.Owners->Report.Origin==PianoProductRequestEfi){
    EFI_STATUS Disarm=PianoLateHandoffDisarm(S);
    if(Disarm!=EFI_SUCCESS){LateResult(S,"refusal-disarm",Disarm,Disarm);LateStop(S,Disarm);}
  }
@@ -134,7 +131,7 @@ STATIC EFI_STATUS EFIAPI LateEnter(PIANO_PRODUCT_EXIT_PROTOCOL *P,EFI_HANDLE Ima
  if(S->Busy)return LateResult(S,"entry-busy",EFI_ALREADY_STARTED,EFI_ALREADY_STARTED);
  if(S->Phase==PianoExitUnarmed){EFI_STATUS E=LateArmCurrent(S,Image,L);if(E!=EFI_SUCCESS)return E;}
  if(S->Phase!=PianoExitArmed||!LateIdentity(S,Image,L))return LateResult(S,"exit-identity",EFI_ACCESS_DENIED,EFI_ACCESS_DENIED);
-  if(S->RawMode||S->ResetMode||S->EmbeddedMode){
+  if(S->RawMode||S->ResetMode){
     if(!LateLive(S)||!LateReady(S))return LateResult(S,"pre-retired-state",EFI_ACCESS_DENIED,EFI_ACCESS_DENIED);
    S->CallerMapKey=MapKey;++S->ExitCalls;S->Phase=PianoExitClean;S->Status=EFI_SUCCESS;
    return LateResult(S,"ready",EFI_SUCCESS,EFI_SUCCESS);
@@ -202,7 +199,7 @@ EFI_STATUS PianoLateHandoffArm(PIANO_LATE_HANDOFF *S,EFI_HANDLE Image){
 }
 EFI_STATUS PianoLateHandoffDisarm(PIANO_LATE_HANDOFF *S){
  if(!S||S->Signature!=LATE_SIG||!S->Installed)return EFI_INVALID_PARAMETER;
-  if(S->Phase!=PianoExitArmed||S->Busy||S->Retained||S->RetireCalls||S->RawMode||S->ResetMode||S->EmbeddedMode)return EFI_ACCESS_DENIED;
+  if(S->Phase!=PianoExitArmed||S->Busy||S->Retained||S->RetireCalls||S->RawMode||S->ResetMode)return EFI_ACCESS_DENIED;
  EFI_STATUS E=LateApp(S);if(E!=EFI_SUCCESS)return E;
  if(S->Env.Owners->Report.Origin==PianoProductRequestEfi){
    E=PianoProductOwnersCancelEfiBoot(S->Env.Owners,S->Image,S->Identity);if(E!=EFI_SUCCESS)return E;
@@ -229,7 +226,7 @@ EFI_STATUS PianoLateHandoffArmRaw(PIANO_LATE_HANDOFF *S,EFI_HANDLE Image,CONST P
 }
 EFI_STATUS PianoLateHandoffArmReset(PIANO_LATE_HANDOFF *S,EFI_HANDLE Image){
   if(!S||S->Signature!=LATE_SIG||!S->Installed||S->Retained||Image!=S->Env.ParentImage)return EFI_ACCESS_DENIED;
-  if(S->Phase!=PianoExitUnarmed||S->Busy||S->RawMode||S->ResetMode||S->EmbeddedMode)return EFI_ALREADY_STARTED;
+  if(S->Phase!=PianoExitUnarmed||S->Busy||S->RawMode||S->ResetMode)return EFI_ALREADY_STARTED;
   EFI_STATUS E=LateApp(S);if(E!=EFI_SUCCESS)return E;
   CONST PIANO_PRODUCT_OWNERS_REPORT *R=&S->Env.Owners->Report;
   if(!R->Clean||R->Retained||R->ServicesLost||
@@ -240,23 +237,6 @@ EFI_STATUS PianoLateHandoffArmReset(PIANO_LATE_HANDOFF *S,EFI_HANDLE Image){
      !L->ImageBase||!L->ImageSize||L->ImageCodeType!=EfiLoaderCode||L->ImageDataType!=EfiLoaderData)return EFI_COMPROMISED_DATA;
   S->OwnerConfig=S->Env.Owners->Config;S->CleanOwners=*R;if(!LateClean(S))return EFI_ACCESS_DENIED;
   S->Image=Image;S->Identity=L;S->Loaded=*L;S->ResetMode=TRUE;S->Phase=PianoExitArmed;return S->Status=EFI_SUCCESS;
-}
-EFI_STATUS PianoLateHandoffArmEmbedded(PIANO_LATE_HANDOFF *S,EFI_HANDLE Image){
-  if(!S||S->Signature!=LATE_SIG||!S->Installed||S->Retained||
-     !S->Env.ValidateEmbedded||Image!=S->Env.ParentImage)return EFI_ACCESS_DENIED;
-  if(S->Phase!=PianoExitUnarmed||S->Busy||S->RawMode||S->ResetMode||S->EmbeddedMode)return EFI_ALREADY_STARTED;
-  EFI_STATUS E=LateApp(S);if(E!=EFI_SUCCESS)return E;
-  if(S->Env.Owners->Report.Initialized||!S->Env.ValidateEmbedded(Image))
-    return LateResult(S,"embedded-precheck",EFI_NOT_READY,EFI_NOT_READY);
-  EFI_LOADED_IMAGE_PROTOCOL *L=NULL;
-  E=S->Env.Services->HandleProtocol(Image,&gEfiLoadedImageProtocolGuid,(VOID **)&L);
-  if(E!=EFI_SUCCESS||!LateLive(S))return LateResult(S,"embedded-image-services",E,E==EFI_SUCCESS?EFI_ABORTED:E);
-  if(!L||L->Revision<EFI_LOADED_IMAGE_PROTOCOL_REVISION||L->SystemTable!=S->Env.SystemTable||
-     !L->ImageBase||!L->ImageSize||L->ImageCodeType!=EfiLoaderCode||L->ImageDataType!=EfiLoaderData)
-    return LateResult(S,"embedded-image",EFI_COMPROMISED_DATA,EFI_COMPROMISED_DATA);
-  S->Image=Image;S->Identity=L;S->Loaded=*L;S->OwnerConfig=S->Env.Owners->Config;
-  S->EmbeddedMode=TRUE;S->Phase=PianoExitArmed;
-  return LateResult(S,"embedded-armed",EFI_SUCCESS,EFI_SUCCESS);
 }
 EFI_STATUS PianoLateHandoffShutdown(PIANO_LATE_HANDOFF *S){
  if(!S||S->Signature!=LATE_SIG||!S->Installed)return EFI_INVALID_PARAMETER;

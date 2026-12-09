@@ -321,11 +321,6 @@ jobs:
           cp artifacts/android/SunUEFI-Piano-*.zip artifacts/downloads/module/
           cp artifacts/product/PianoUEFI-product.img artifacts/downloads/uefi/SunUEFI-UEFI-Fastboot.img
           cp uefi/components/product-support/Library/ConsoleScale/OFL.txt artifacts/downloads/uefi/
-          # The ESP packager consumes this exact pinned payload. Include it in
-          # the firmware input so the prerelease can ship a matching ESP file.
-          if [[ -f build/firmware-workspace/build/product/auxos.bin ]]; then
-            cp build/firmware-workspace/build/product/auxos.bin artifacts/product/auxos.bin
-          fi
       - name: Android assistant module
         if: matrix.kind == 'firmware'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

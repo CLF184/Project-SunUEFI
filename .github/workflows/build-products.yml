@@ -171,8 +171,7 @@ jobs:
           for path in \
             artifacts/product/PianoUEFI-product.img \
             artifacts/product/PianoUEFI-product.fd \
-            artifacts/product/BootShim.bin \
-            artifacts/product/auxos.bin; do
+            artifacts/product/BootShim.bin; do
             if [[ -f "$path" ]]; then
               files+=("$path")
             fi

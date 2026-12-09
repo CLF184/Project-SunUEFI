@@ -3,7 +3,6 @@
 #include "PianoEarlyMemory.h"
 #include "PianoFactoryPanel.h"
 #include <Library/MemoryMapLib.h>
-#include "PianoMemoryLayout.h"
 #define PIANO_COLD_OBJECT_VERSION 4U
 #define PIANO_COLD_HANDOFF_ADDRESS 0xa7fff000ULL
 #define PIANO_COLD_HANDOFF_MAGIC 0x534e554546494448ULL
@@ -33,7 +32,6 @@ typedef struct {
  UINT8 Resources[16],Interrupts[24]; // exact big-endian firmware DT properties
 } PIANO_GUNYAH_BOOT_INFO;
 typedef struct {PIANO_SEC_READ_STATE Read;UINT64 Words;} PIANO_COLD_BATCH_STATE;
-UINTN EFIAPI PianoColdSecRead256(UINT64 Address,UINT32 *PrivateScratch,PIANO_COLD_BATCH_STATE *,UINTN Bytes);
 typedef enum {
  PianoColdObjectNone=0,PianoColdObjectFirmware,PianoColdObjectStack,
  PianoColdObjectVectorReservation,PianoColdObjectActiveVector,
@@ -68,16 +66,6 @@ typedef struct {
  PIANO_SEC_READ_STATE LastRead,LastFault;
  PIANO_COLD_BOOT_OBJECT Objects[PIANO_COLD_OBJECT_MAX];
 } PIANO_COLD_BOOT_OBJECT_REPORT;
-// Singleton SEC producer, before the first PHIT/MemoryPeim. Calls the same real
-// bounded short batch fixup, with an independent fixed BootObjects whitelist.
-EFI_STATUS PianoColdBootObjectsObserve(VOID);
-// After the one real HobConstructor: frozen typed object input, never resources.
-EFI_STATUS PianoColdBootObjectsPublishHob(VOID);
-CONST PIANO_COLD_BOOT_OBJECT_REPORT *PianoColdBootObjectsReport(VOID);
-// Only the admitted same-boot BootShim/ABL tree supplies physical RAM. This
-// captures its complete memory/reservation semantics twice under the existing
-// SEC read guard, and rechecks the handoff/epoch. OS files cannot call it in DXE.
-EFI_STATUS PianoColdBootObjectsMemoryLayout(PIANO_MEMORY_LAYOUT *Layout);
 // Consumer validates exact layout/CRC before importing these occupied spans.
 // The output contains no allocator, cache, high-DDR or full-owner authority.
 EFI_STATUS PianoColdBootObjectsValidate(CONST PIANO_COLD_BOOT_OBJECT_REPORT *);

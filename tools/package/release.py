@@ -53,16 +53,8 @@ def main(argv):
             '--dtb', 'vendor/piano-linux/board.dtb',
             '--cpu-model-overlay', kernel['cpu_model_overlay'],
             '--panel-vendor', kernel['preferred_display_mode']['panel_vendor']]
-    # Build the single ESP boot application from the current AuxiliaryOS image.
-    auxos_source = ROOT / 'vendor/auxos/AuxiliaryOS.img'
-    auxos_template = ROOT / 'artifacts/product/AuxOsBootTemplate.efi'
-    auxos_efi = ROOT / 'build/auxos/AuxOsBoot.efi'
-    if not auxos_source.is_file() or not auxos_template.is_file():
-        raise SystemExit('AuxOS source or AuxOsBootTemplate.efi is missing; run ./build.sh uefi first')
-    auxos_efi.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run([sys.executable, str(ROOT / 'tools/build_auxos_efi.py'), str(auxos_source),
-                    '-o', str(auxos_efi), '--template', str(auxos_template)], check=True)
-    args += ['--auxos-efi', str(auxos_efi)]
+    # AuxOsBoot.efi is generated on the tablet from the user's AuxiliaryOS
+    # image; the build only ships the converter and the empty template.
     for overlay in kernel['additional_dtb_overlays']:
         args += ['--dtb-overlay', overlay]
     uki = any(value == '--boot-layout=uki' or

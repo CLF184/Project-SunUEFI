@@ -13,21 +13,14 @@
 #include <Library/DebugLib.h>
 #pragma pack(1)
 typedef struct {UINT8 Magic[16];UINT32 Version,HeaderBytes;UINT64 AppBytes;UINT8 AppHash[32];} APP_HEADER_V1;
-typedef struct {UINT8 Magic[16];UINT32 Version,HeaderBytes;UINT64 AppBytes;UINT8 AppHash[32];
-  UINT64 AuxOffset,AuxBytes;UINT8 AuxHash[32];UINT32 AuxFormat,AuxFlags,AuxReserved[2];} APP_HEADER_V2;
 typedef struct {UINT8 Magic[16];UINT32 Version,HeaderBytes;UINT64 AppStart,AppSpan,ImageBase,ImageBytes,BootTarget;} EMBEDDED_HEADER;
-typedef struct {UINT32 Version,HeaderBytes;UINT64 AppBytes,TotalBytes,AuxOffset,AuxBytes,AuxFormat;
-  UINT8 AppHash[32],AuxHash[32];} APP_VIEW;
+typedef struct {UINT32 Version,HeaderBytes;UINT64 AppBytes,TotalBytes;UINT8 AppHash[32];} APP_VIEW;
 #pragma pack()
 STATIC CONST UINT8 mMagic[16]="SUNUEFI-APPv1";
-STATIC CONST UINT8 mMagicV2[16]="SUNUEFI-APPv2";
 STATIC UINTN mGeneration;
 STATIC BOOLEAN mLoaned;
 STATIC PIANO_PRODUCT_PAYLOAD_VIEW mView;
 STATIC CONST VOID *mFdt;
-STATIC CONST VOID *mAux;
-STATIC UINTN mAuxBytes;
-STATIC UINT8 mAuxSha[32];
 STATIC UINT64 mInitrdStart,mInitrdEnd;
 STATIC UINT32 mBootTarget;
 #ifdef PIANO_PRODUCT_PAYLOAD_HOST_TEST
@@ -66,30 +59,10 @@ STATIC BOOLEAN HeaderInfo(CONST VOID *Raw,UINT64 Available,APP_VIEW *View) {
     View->Version=1;View->HeaderBytes=sizeof(Header);View->AppBytes=Header.AppBytes;
     View->TotalBytes=sizeof(Header)+Header.AppBytes;CopyMem(View->AppHash,Header.AppHash,32);return TRUE;
   }
-  if(Version==2 && HeaderBytes==sizeof(APP_HEADER_V2) && Available>=sizeof(APP_HEADER_V2)) {
-    APP_HEADER_V2 Header;CopyMem(&Header,Raw,sizeof(Header));
-    if(CompareMem(Header.Magic,mMagicV2,sizeof(mMagicV2)) || Header.AppBytes!=PIANO_PRODUCT_SIMPLEINIT_BYTES ||
-       Header.AppBytes<4096 || Header.AppBytes>0x4000000 || Header.AuxFormat!=1 || Header.AuxFlags!=0 ||
-       Header.AuxOffset<sizeof(Header)+Header.AppBytes || Header.AuxBytes<4096 ||
-       Header.AuxOffset>Available || Header.AuxBytes>Available-Header.AuxOffset)return FALSE;
-    View->Version=2;View->HeaderBytes=sizeof(Header);View->AppBytes=Header.AppBytes;
-    View->AuxOffset=Header.AuxOffset;View->AuxBytes=Header.AuxBytes;View->AuxFormat=Header.AuxFormat;
-    View->TotalBytes=Header.AuxOffset+Header.AuxBytes;
-    CopyMem(View->AppHash,Header.AppHash,32);CopyMem(View->AuxHash,Header.AuxHash,32);return TRUE;
-  }
   return FALSE;
 }
 STATIC BOOLEAN HeaderMatches(CONST VOID *Raw,UINT64 Available,APP_VIEW *View) {
-  if(!HeaderInfo(Raw,Available,View) || CompareMem(View->AppHash,mPianoProductSimpleInitSha256,32))return FALSE;
-  if(View->Version==2) {
-#ifdef PIANO_PRODUCT_AUX_OS_BYTES
-    if(View->AuxBytes!=PIANO_PRODUCT_AUX_OS_BYTES || CompareMem(View->AuxHash,mPianoProductAuxOsSha256,32))
-      return FALSE;
-#else
-    return FALSE;
-#endif
-  }
-  return TRUE;
+  return HeaderInfo(Raw,Available,View) && !CompareMem(View->AppHash,mPianoProductSimpleInitSha256,32);
 }
 STATIC EFI_STATUS Embedded(PIANO_PRODUCT_PAYLOAD_VIEW *View,UINT64 *Start,UINT64 *End,UINT32 *Target) {
   UINT64 Address=HANDOFF_ADDRESS+0x100U;
@@ -110,12 +83,6 @@ STATIC EFI_STATUS Embedded(PIANO_PRODUCT_PAYLOAD_VIEW *View,UINT64 *Start,UINT64
   CONST UINT8 *Image=(CONST UINT8 *)(UINTN)Record.AppStart+Header.HeaderBytes;UINT8 Hash[32];
   if(!Sha256HashAll(Image,(UINTN)Header.AppBytes,Hash) ||
      CompareMem(Hash,mPianoProductSimpleInitSha256,32))return EFI_SECURITY_VIOLATION;
-  if(Header.Version==2) {
-    CONST UINT8 *Aux=(CONST UINT8 *)(UINTN)Record.AppStart+Header.AuxOffset;
-    if(!Sha256HashAll(Aux,(UINTN)Header.AuxBytes,mAuxSha) || CompareMem(mAuxSha,mPianoProductAuxOsSha256,32))
-      return EFI_SECURITY_VIOLATION;
-    mAux=Aux;mAuxBytes=(UINTN)Header.AuxBytes;
-  } else {mAux=NULL;mAuxBytes=0;}
   View->Image=Image;View->Bytes=(UINTN)PIANO_PRODUCT_SIMPLEINIT_BYTES;CopyMem(View->Sha256,Hash,sizeof(Hash));
   *Start=Record.AppStart;*End=Record.AppStart+Record.AppSpan;
   *Target=(UINT32)Record.BootTarget;
@@ -159,29 +126,18 @@ STATIC EFI_STATUS Resolve(PIANO_PRODUCT_PAYLOAD_VIEW *View,CONST VOID **Dtb,UINT
     Address,*Start,*End,Span,(UINT64)PIANO_PRODUCT_SIMPLEINIT_BYTES));
   CONST UINT8 *Input=(CONST UINT8 *)(UINTN)*Start;
   for(UINT64 Offset=0;Offset<=Span-16;++Offset) {
-    if((Input[Offset]!=mMagic[0] || CompareMem(Input+(UINTN)Offset,mMagic,sizeof(mMagic))) &&
-       (Input[Offset]!=mMagicV2[0] || CompareMem(Input+(UINTN)Offset,mMagicV2,sizeof(mMagicV2))))continue;
+    if(Input[Offset]!=mMagic[0] || CompareMem(Input+(UINTN)Offset,mMagic,sizeof(mMagic)))continue;
     if(!HeaderMatches(Input+(UINTN)Offset,Span-Offset,&Header))continue;
     UINT8 Hash[32];CONST VOID *Image=Input+(UINTN)Offset+Header.HeaderBytes;
     if(!Sha256HashAll(Image,(UINTN)Header.AppBytes,Hash) || CompareMem(Hash,mPianoProductSimpleInitSha256,32))continue;
-    CONST UINT8 *Aux=NULL;UINT8 AuxHash[32];
-    if(Header.Version==2) {
-#ifdef PIANO_PRODUCT_AUX_OS_BYTES
-      Aux=Input+(UINTN)Offset+Header.AuxOffset;
-      if(!Sha256HashAll(Aux,(UINTN)Header.AuxBytes,AuxHash) || CompareMem(AuxHash,mPianoProductAuxOsSha256,32))
-        continue;
-#else
-      continue;
-#endif
-    }
     if(++Matches!=1) {
       DEBUG((DEBUG_ERROR,"PIANO_PRODUCT_PAYLOAD_REJECT duplicate_pinned_app=1\n"));
       return EFI_SECURITY_VIOLATION;
     }
-    Found=Offset;CopyMem(View->Sha256,Hash,sizeof(Hash));mAux=Aux;mAuxBytes=(UINTN)Header.AuxBytes;
+    Found=Offset;CopyMem(View->Sha256,Hash,sizeof(Hash));
   }
   if(Matches!=1) {
-    APP_HEADER_V2 First;ZeroMem(&First,sizeof(First));
+    APP_HEADER_V1 First;ZeroMem(&First,sizeof(First));
     CopyMem(&First,Input,Span<sizeof(First)?(UINTN)Span:sizeof(First));
     DEBUG((DEBUG_ERROR,"PIANO_PRODUCT_PAYLOAD_REJECT pinned_app_not_found=1 head=%02x%02x%02x%02x version=%u header=%u app_bytes=%lu\n",
       First.Magic[0],First.Magic[1],First.Magic[2],First.Magic[3],First.Version,First.HeaderBytes,First.AppBytes));
@@ -201,7 +157,7 @@ EFI_STATUS PianoProductAcquireSimpleInit(PIANO_PRODUCT_PAYLOAD_VIEW *View,CONST 
   if(View==NULL)return EFI_INVALID_PARAMETER;
   ZeroMem(View,sizeof(*View));
   if(mLoaned)return EFI_ALREADY_STARTED;
-  mBootTarget=0;mAux=NULL;mAuxBytes=0;ZeroMem(mAuxSha,sizeof(mAuxSha));
+  mBootTarget=0;
   PIANO_PRODUCT_PAYLOAD_VIEW Candidate={0};CONST VOID *Dtb=NULL;UINT64 Start=0,End=0;
   UINT32 Target=0;
   EFI_STATUS Status=Resolve(&Candidate,&Dtb,&Start,&End,&Target);if(Status!=EFI_SUCCESS)return Status;
@@ -226,7 +182,6 @@ EFI_STATUS PianoProductReleaseSimpleInit(CONST PIANO_PRODUCT_PAYLOAD_VIEW *View)
      CompareMem(View->Sha256,mView.Sha256,32))return EFI_ACCESS_DENIED;
   // The BootShim Kernel reservation remains owned by the parent product image;
   // releasing a loan never frees/zeroes a source still used by another loader.
-  mLoaned=FALSE;ZeroMem(&mView,sizeof(mView));mFdt=NULL;mAux=NULL;mAuxBytes=0;
-  ZeroMem(mAuxSha,sizeof(mAuxSha));mInitrdStart=mInitrdEnd=0;return EFI_SUCCESS;
+  mLoaned=FALSE;ZeroMem(&mView,sizeof(mView));mFdt=NULL;mInitrdStart=mInitrdEnd=0;return EFI_SUCCESS;
 }
 UINT32 PianoProductPayloadBootTarget(VOID) {return mBootTarget;}
