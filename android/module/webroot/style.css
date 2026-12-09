@@ -89,6 +89,7 @@ body { padding-bottom:calc(86px + env(safe-area-inset-bottom)); }
   .rail-brand span { margin-top:6px; font-size:11px; font-weight:500; letter-spacing:.2px; }
 }
 .storage-card + .storage-card { margin-top:18px; }
+.auxos-card { margin-top:18px; }
 .section-heading { display:flex; justify-content:space-between; align-items:center; gap:15px; margin-bottom:20px; }
 .section-heading h2 { margin:0; }
 .quiet { min-height:44px; padding:0 16px; border-radius:18px; background:#f0f3f2; color:#486d63; font-size:14px; }
