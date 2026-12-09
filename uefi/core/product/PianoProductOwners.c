@@ -358,7 +358,8 @@ EFI_STATUS PianoProductOwnersRetire(PIANO_PRODUCT_OWNERS *Owners) {
     return Retain(Owners,S==EFI_SUCCESS?EFI_COMPROMISED_DATA:S);
   Owners->Report.Busy=TRUE;Owners->Report.Phase=PianoProductOwnersRetiring;
   Owners->Report.NvStatus=S=PianoNvFileSave(TRUE);
-  if(S!=EFI_SUCCESS&&S!=EFI_NOT_STARTED)return Retain(Owners,S);
+  // No saved NV file is a valid first-boot state, not a retirement failure.
+  if(S!=EFI_SUCCESS&&S!=EFI_NOT_STARTED&&S!=EFI_NOT_FOUND)return Retain(Owners,S);
   Owners->Report.FilesystemsStatus=S=PianoStorageCloseFilesystems();if(S!=EFI_SUCCESS)return Retain(Owners,S);
   Owners->Report.PolicyStatus=S=PianoBootPolicyStop();
   Policy=PianoBootPolicyReport();

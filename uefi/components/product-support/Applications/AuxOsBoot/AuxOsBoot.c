@@ -115,6 +115,18 @@ STATIC CONST UINT8 *FindPayload(CONST UINT8 *Base,UINTN Size,PIANO_AUX_PAYLOAD *
   }
   return NULL;
 }
+STATIC BOOLEAN KnownAddress(UINT64 Address,UINT64 Bytes,BOOLEAN Handoff){
+  EFI_MEMORY_REGION_DESCRIPTOR *Map=NULL;UINT8 Count=0;GetMemoryMap(&Map,&Count);
+  if(Map==NULL||!Bytes||Address>MAX_UINT64-Bytes)return FALSE;
+  for(UINTN I=0;I<Count;++I){
+    BOOLEAN Name=Handoff?!AsciiStrCmp(Map[I].Name,"BootHandoff"):
+      (!AsciiStrCmp(Map[I].Name,"Kernel")||!AsciiStrCmp(Map[I].Name,"DXE_Heap")||
+       !AsciiStrCmp(Map[I].Name,"DXE_Heap_Upper"));
+    if(Name&&Address>=Map[I].Address&&Address-Map[I].Address<Map[I].Length&&
+       Bytes<=Map[I].Length-(Address-Map[I].Address))return TRUE;
+  }
+  return FALSE;
+}
 STATIC EFI_STATUS FindSystemFdt(CONST VOID **Fdt){
   if(gST->NumberOfTableEntries>1024||(gST->NumberOfTableEntries&&!gST->ConfigurationTable))return EFI_COMPROMISED_DATA;
   CONST VOID *Tree=NULL;
@@ -122,6 +134,16 @@ STATIC EFI_STATUS FindSystemFdt(CONST VOID **Fdt){
     if(!CompareMem(&gST->ConfigurationTable[I].VendorGuid,&gFdtTableGuid,sizeof(EFI_GUID))){
       if(Tree)return EFI_COMPROMISED_DATA;Tree=gST->ConfigurationTable[I].VendorTable;
     }
+  }
+  if(Tree==NULL||((UINTN)Tree&7)||FdtCheckHeader(Tree)||FdtTotalSize(Tree)<40||FdtTotalSize(Tree)>0x200000){
+    // The resident core may not have published the FDT table at this point.
+    // Read the validated BootShim handoff record instead.
+    if(!KnownAddress(0xA7FFF000ULL,16,TRUE))return EFI_NOT_READY;
+    CONST volatile UINT64 *Record=(CONST volatile UINT64 *)(UINTN)0xA7FFF000ULL;
+    if(Record[0]!=0x534E554546494448ULL)return EFI_NOT_READY;
+    UINT64 Address=Record[1];
+    if(!KnownAddress(Address,40,FALSE))return EFI_NOT_READY;
+    Tree=(CONST VOID *)(UINTN)Address;
   }
   if(!Tree||((UINTN)Tree&7)||FdtCheckHeader(Tree)||FdtTotalSize(Tree)<40||FdtTotalSize(Tree)>0x200000)
     return EFI_NOT_READY;
@@ -132,16 +154,6 @@ STATIC VOID __attribute__((naked,noreturn)) RawEnter(UINT64 Tree,UINT64 Entry){
   __asm__ volatile("mov x4, x1\nmsr daifset, #15\nmsr cntv_ctl_el0, xzr\nmrs x9, sctlr_el1\n"
     "mov x10, #5\nbic x9, x9, x10\ndsb sy\nmsr sctlr_el1, x9\nisb\nic iallu\ndsb sy\nisb\n"
     "mov x1, xzr\nmov x2, xzr\nmov x3, xzr\nbr x4\n");
-}
-STATIC EFI_STATUS GetMapKey(UINTN *Key){
-  EFI_MEMORY_DESCRIPTOR *Map=NULL;UINTN Size=0,DescriptorSize=0;UINT32 Version=0;
-  EFI_STATUS Status=gBS->GetMemoryMap(&Size,NULL,Key,&DescriptorSize,&Version);
-  if(Status!=EFI_BUFFER_TOO_SMALL||DescriptorSize==0||DescriptorSize>MAX_UINTN/16)return EFI_COMPROMISED_DATA;
-  Map=AllocatePool(Size+16*DescriptorSize);if(Map==NULL)return EFI_OUT_OF_RESOURCES;
-  Size+=16*DescriptorSize;
-  Status=gBS->GetMemoryMap(&Size,Map,Key,&DescriptorSize,&Version);
-  FreePool(Map);
-  return Status;
 }
 EFI_STATUS EFIAPI AuxOsBootEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *SystemTable){
   EFI_LOADED_IMAGE_PROTOCOL *Loaded=NULL;
@@ -201,21 +213,31 @@ EFI_STATUS EFIAPI AuxOsBootEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *SystemTable)
   WriteBackInvalidateDataCacheRange((VOID *)(UINTN)Address,(UINTN)H.KernelSpan);
   WriteBackInvalidateDataCacheRange(Tree,Capacity);
   WriteBackInvalidateDataCacheRange((VOID *)(UINTN)RAW_INITRD,(UINTN)H.RamdiskBytes);
-  // Retire product owners before the final map key. The first key is expected
-  // to become stale when the proxy closes UFS/USB/display/input.
-  UINTN Key=0;
-  Status=GetMapKey(&Key);if(Status!=EFI_SUCCESS)return Status;
-  Status=PianoProductBeforeExitBootServices(Image,Loaded,TPL_APPLICATION,Key,Key,FALSE);
-  if(Status!=EFI_SUCCESS)return Status;
-  EFI_STATUS Exit=gBS->ExitBootServices(Image,Key);
-  BOOLEAN Stale=FALSE;
-  if(Exit==EFI_INVALID_PARAMETER){
-    Status=GetMapKey(&Key);if(Status!=EFI_SUCCESS)return Status;
-    Status=PianoProductBeforeExitBootServices(Image,Loaded,TPL_APPLICATION,Key,Key,FALSE);
-    if(Status!=EFI_SUCCESS)return Status;
-    Exit=gBS->ExitBootServices(Image,Key);Stale=TRUE;
+  // CoreExitBootServices retires the product owners and validates this image
+  // natively before terminating the map. Calling the library here as well
+  // would notify the provider twice and its second BeforeExit is refused.
+  // The map buffer stays allocated: freeing it would invalidate the key that
+  // the same boot-services call just returned. The spare descriptors absorb
+  // the pool allocation made just above; EFI_BUFFER_TOO_SMALL here is a real
+  // loader failure, not a reason to report the app's identity error.
+  UINTN Size=0,DescriptorSize=0,Key=0;UINT32 Version=0;
+  Status=gBS->GetMemoryMap(&Size,NULL,&Key,&DescriptorSize,&Version);
+  if(Status!=EFI_BUFFER_TOO_SMALL||DescriptorSize==0||DescriptorSize>MAX_UINTN/64||
+     Size>MAX_UINTN-64*DescriptorSize)return EFI_COMPROMISED_DATA;
+  UINTN MapCapacity=Size+64*DescriptorSize;
+  EFI_MEMORY_DESCRIPTOR *Map=AllocatePool(MapCapacity);
+  if(Map==NULL)return EFI_OUT_OF_RESOURCES;
+  EFI_STATUS Exit=EFI_INVALID_PARAMETER;
+  for(UINTN Attempt=0;Attempt<2;++Attempt){
+    Size=MapCapacity;
+    Status=gBS->GetMemoryMap(&Size,Map,&Key,&DescriptorSize,&Version);
+    if(Status!=EFI_SUCCESS)return Status==EFI_BUFFER_TOO_SMALL?EFI_BAD_BUFFER_SIZE:Status;
+    Exit=gBS->ExitBootServices(Image,Key);
+    if(Exit==EFI_SUCCESS)break;
+    // Retiring the owners changes the map; retry with the current key.
+    if(Exit!=EFI_INVALID_PARAMETER)break;
   }
-  Status=PianoProductExitBootServicesResult(Exit,Stale);
+  Status=PianoProductExitBootServicesResult(Exit,Exit==EFI_INVALID_PARAMETER);
   if(Status!=EFI_SUCCESS)return Status;
   RawEnter(RAW_DTB,Address);
   return EFI_ABORTED;

@@ -276,23 +276,19 @@ STATIC EFI_STATUS FindEspHandle(VOID) {
   EFI_STATUS Status=gBS->LocateHandleBuffer(ByProtocol,&gEfiSimpleFileSystemProtocolGuid,NULL,&Count,&Handles);
   if(Status!=EFI_SUCCESS)return Status;
   if(Handles==NULL || !Count || Count>128){if(Handles)gBS->FreePool(Handles);return EFI_COMPROMISED_DATA;}
-  STATIC CONST EFI_GUID VolumeGuid=PIANO_PRODUCT_STORAGE_TYPE_GUID;
+  // Select the volume that actually exposes the installed AuxOS application.
+  // This is stronger than matching a BlockIo pointer: the firmware may publish
+  // the FAT child with a different BlockIo handle than the product volume.
   EFI_HANDLE Chosen=NULL;
   for(UINTN I=0;I<Count;++I) {
-    EFI_BLOCK_IO_PROTOCOL *Block=NULL;EFI_DEVICE_PATH_PROTOCOL *Path=NULL;EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *F=NULL;
-    if(gBS->HandleProtocol(Handles[I],&gEfiBlockIoProtocolGuid,(VOID **)&Block)!=EFI_SUCCESS ||
-       Block!=&mProductVolume.Block)continue;
-    if(gBS->HandleProtocol(Handles[I],&gEfiDevicePathProtocolGuid,(VOID **)&Path)!=EFI_SUCCESS ||
-       Path==NULL)continue;
-    UINT8 *P=(UINT8 *)Path;
-    // The volume UUID was validated against the GPT container when the
-    // product volume opened. The vendor descriptor plus the exact BlockIo
-    // pointer is enough to reject originals and USB disks here.
-    if(P[0]!=HARDWARE_DEVICE_PATH || P[1]!=HW_VENDOR_DP || P[2]!=36 || P[3] ||
-       CompareMem(P+4,&VolumeGuid,16) ||
-       P[36]!=END_DEVICE_PATH_TYPE || P[37]!=END_ENTIRE_DEVICE_PATH_SUBTYPE || P[38]!=4 || P[39])continue;
-    if(gBS->HandleProtocol(Handles[I],&gEfiSimpleFileSystemProtocolGuid,(VOID **)&F)!=EFI_SUCCESS ||
-       F==NULL || F->OpenVolume==NULL)continue;
+    EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Sfs=NULL;EFI_FILE_PROTOCOL *Root=NULL,*File=NULL;
+    if(gBS->HandleProtocol(Handles[I],&gEfiSimpleFileSystemProtocolGuid,(VOID **)&Sfs)!=EFI_SUCCESS ||
+       Sfs==NULL || Sfs->OpenVolume==NULL)continue;
+    if(Sfs->OpenVolume(Sfs,&Root)!=EFI_SUCCESS || Root==NULL)continue;
+    EFI_STATUS Open=Root->Open(Root,&File,L"\\EFI\\AuxiliaryOS\\AuxOsBoot.efi",EFI_FILE_MODE_READ,0);
+    if(File!=NULL)(VOID)File->Close(File);
+    (VOID)Root->Close(Root);
+    if(Open!=EFI_SUCCESS)continue;
     if(Chosen!=NULL){Chosen=NULL;break;}
     Chosen=Handles[I];
   }
@@ -858,11 +854,18 @@ EFI_STATUS EFIAPI PianoProductCoreEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *Syste
       Status=PianoProductOwnersResolveReturnedAction(&mOwners);
       if(Status==EFI_NOT_READY && PianoBootPolicyReport()->RequestedCoreAction==PianoUsbServiceActionBoot) {
         if(mStartupTarget==4) {
-          if(mEspHandle==NULL)FailStop(EFI_NOT_FOUND);
           mHandoffStage="windows-auxos";mHandoffFailure=L"AuxOS 应用未能启动";
+          // Boot-option scanning may republish the FAT child after the early
+          // UFS discovery, so refresh the ESP handle immediately before load.
+          Status=FindEspHandle();
+          if(Status!=EFI_SUCCESS)FailStop(Status);
           Status=PianoApplicationRunFile(Image,mEspHandle,L"\\EFI\\AuxiliaryOS\\AuxOsBoot.efi",
             NULL,0x10000000,&mWindowsApplication);
-          FailStop(Status);
+          if(Status!=EFI_SUCCESS){
+            if(mWindowsApplication.Load!=EFI_SUCCESS)mHandoffFailure=L"AuxOS 应用加载失败";
+            else if(mWindowsApplication.Start!=EFI_SUCCESS)mHandoffFailure=L"AuxOS 应用返回错误";
+            FailStop(Status);
+          }
         }
         Status=StartInstalledLinux(Image);
         if(Status==EFI_NOT_READY)continue;
