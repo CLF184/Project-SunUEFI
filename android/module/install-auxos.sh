@@ -33,7 +33,7 @@ elif [ -d /storage/emulated/0/Download ]; then
 else
   echo '找不到下载文件夹。' >&2; exit 1
 fi
-matches=$(find -L "$search_root" -maxdepth 1 -type f -name "$filename" \
+matches=$(find -L "$search_root" -maxdepth 6 -type f -name "$filename" \
   -size "${bytes}c" 2>/dev/null | head -n 2)
 count=$(printf '%s\n' "$matches" | grep -c . || true)
 if [ "$count" != 1 ]; then
