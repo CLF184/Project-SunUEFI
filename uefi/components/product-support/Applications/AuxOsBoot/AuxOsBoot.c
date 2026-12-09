@@ -95,6 +95,9 @@ STATIC EFI_STATUS AuxMemory(CONST VOID *Fdt,VOID *Tree,UINT64 Kernel,UINT64 Kern
 STATIC BOOLEAN ValidHeader(CONST UINT8 *Aux,UINTN Available,PIANO_AUX_PAYLOAD *H){
   if(Available<sizeof(*H))return FALSE;
   CopyMem(H,Aux,sizeof(*H));
+  // The header must fit inside the bytes that were actually loaded. Without
+  // this check a magic near the image end makes Available-HeaderBytes wrap.
+  if(H->HeaderBytes>Available-sizeof(*H))return FALSE;
   if(CompareMem(H->Magic,mPayloadMagic,sizeof(mPayloadMagic))||H->Version!=2||H->HeaderBytes!=0x1000||
      H->KernelBytes<64||H->KernelBytes>0x4000000||H->KernelPackedBytes!=H->KernelBytes||
      H->PageSize!=2048||H->KernelOffset%4096||H->KernelSpan<H->KernelBytes||H->KernelSpan>RAW_DTB-RAW_KERNEL||

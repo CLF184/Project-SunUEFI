@@ -90,7 +90,7 @@ STATIC VOID Text(CONST CHAR8 *String,UINT32 X,UINT32 Y,UINT32 Scale,UINT32 Rgb) 
 VOID PianoEarlyDrawSplash(CONST VOID *Fdt) {
   if(!CanDraw(Fdt))return;
   DrawBrand();
-  Text("SELECTOR  BOOTSHIM",192,1500,9,0x2254B5);
+  Text("BOOT MENU",192,1500,9,0x2254B5);
   FlushFrame();
 }
 
@@ -134,9 +134,16 @@ unsigned PianoEarlyChoose(CONST VOID *Fdt,unsigned DefaultTarget) {
   int HaveKeys=PianoEarlyKeysStart(Fdt,&Keys);
   if(HaveKeys && !PianoEarlyKeysSample(&Keys,&Stable))HaveKeys=0;
   Candidate=Stable;
+  // 2/3 are persistent Linux/setup requests. Keep them as the returned target
+  // so the firmware still starts them directly; the three-item picker shows
+  // UEFI as selected and only a fresh key press overrides the saved request.
   if(DefaultTarget!=PIANO_SELECT_NORMAL && DefaultTarget!=PIANO_SELECT_RECOVERY &&
-     DefaultTarget!=PIANO_SELECT_WINDOWS)DefaultTarget=PIANO_SELECT_RECOVERY;
-  unsigned Selected=DefaultTarget,Seconds=3,Shown=3,Samples=0;
+     DefaultTarget!=PIANO_SELECT_WINDOWS && DefaultTarget!=PIANO_BOOT_REQUEST_LINUX &&
+     DefaultTarget!=PIANO_BOOT_REQUEST_SETUP)DefaultTarget=PIANO_SELECT_RECOVERY;
+  unsigned Result=DefaultTarget;
+  unsigned Selected=DefaultTarget==PIANO_BOOT_REQUEST_LINUX||DefaultTarget==PIANO_BOOT_REQUEST_SETUP?
+    PIANO_SELECT_RECOVERY:DefaultTarget;
+  unsigned Seconds=3,Shown=3,Samples=0;
   PianoEarlyDrawChoice(Selected,Seconds,HaveKeys,1);
   // Count the full three seconds after the first frame has reached memory.
   UINT64 Start=PianoEarlyCounter(),Deadline=Start+Frequency*3,LastPoll=Start,PowerPressed=0;
@@ -172,6 +179,7 @@ unsigned PianoEarlyChoose(CONST VOID *Fdt,unsigned DefaultTarget) {
           else Selected=PIANO_SELECT_NORMAL;
         }
         if(Pressed&(PIANO_EARLY_KEY_UP|PIANO_EARLY_KEY_DOWN)) {
+          Result=Selected;
           Shown=Seconds=3;
           PianoEarlyDrawChoice(Selected,3,HaveKeys,0);
           Deadline=PianoEarlyCounter()+Frequency*3;
@@ -187,10 +195,10 @@ unsigned PianoEarlyChoose(CONST VOID *Fdt,unsigned DefaultTarget) {
   // Leave a visible handoff message. No later native display driver is used
   // on Android; the original GKI sees the exact ABL register/DTB/initrd tuple.
   Rect(690,1690,1900,130,0xFFFFFF);
-  Text(Selected==PIANO_SELECT_NORMAL?"STARTING ANDROID":
-       Selected==PIANO_SELECT_WINDOWS?"STARTING WINDOWS":"STARTING UEFI",
+  Text(Result==PIANO_SELECT_NORMAL?"STARTING ANDROID":
+       Result==PIANO_SELECT_WINDOWS?"STARTING WINDOWS":"STARTING UEFI",
        700,1710,8,0x656B75);
-  FlushFrame();return Selected;
+  FlushFrame();return Result;
 #else
   (VOID)Fdt;return DefaultTarget;
 #endif

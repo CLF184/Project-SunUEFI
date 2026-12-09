@@ -268,9 +268,9 @@ STATIC EFI_STATUS InitUfs(CONST VOID *Fdt) {
   mUfsAttempted=TRUE;mUfsStatus=PianoUfsReadOnlyDmaExperiment(Fdt);
   mUfsStarted=mUfsStatus==EFI_SUCCESS;return mUfsStatus;
 }
-// Locate the product FAT child on the UFS LUN published by the owner stack.
-// The device path must be the exact vendor descriptor minted for this volume,
-// so a USB disk or the read-only originals cannot be selected by accident.
+// Select the volume that actually exposes the installed AuxOS application.
+// A unique match is required, so a second disk carrying the same path cannot
+// redirect the handoff through a stale or ambiguous handle.
 STATIC EFI_STATUS FindEspHandle(VOID) {
   EFI_HANDLE *Handles=NULL;UINTN Count=0;
   EFI_STATUS Status=gBS->LocateHandleBuffer(ByProtocol,&gEfiSimpleFileSystemProtocolGuid,NULL,&Count,&Handles);
@@ -866,9 +866,10 @@ EFI_STATUS EFIAPI PianoProductCoreEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *Syste
             else if(mWindowsApplication.Start!=EFI_SUCCESS)mHandoffFailure=L"AuxOS 应用返回错误";
             FailStop(Status);
           }
+        } else {
+          Status=StartInstalledLinux(Image);
+          if(Status==EFI_NOT_READY)continue;
         }
-        Status=StartInstalledLinux(Image);
-        if(Status==EFI_NOT_READY)continue;
       }
       if(Status!=EFI_SUCCESS)FailStop(Status);
       // RAM boot cannot use the external host filesystem.
