@@ -24,11 +24,16 @@ else
   echo '缺少文件名解码工具。' >&2; exit 1
 fi
 [ -n "$filename" ] || exit 2
-matches=$(find /sdcard -type f -name "$filename" -size "${bytes}c" 2>/dev/null | head -n 2)
+log=/sdcard/Download/SunUEFI-auxos-install.log
+printf 'file=%s bytes=%s\n' "$filename" "$bytes" > "$log" 2>/dev/null || true
+matches=$(find -L /sdcard /storage/emulated/0 -maxdepth 8 -type f -name "$filename" \
+  -size "${bytes}c" 2>/dev/null | sort -u | head -n 2)
 count=$(printf '%s\n' "$matches" | grep -c . || true)
-[ "$count" = 1 ] || {
-  echo '在 /sdcard 中找不到唯一的所选镜像。请把 img 放到设备存储后重试。' >&2; exit 1;
-}
+if [ "$count" != 1 ]; then
+  echo "找不到唯一的所选镜像（匹配 $count 个）。请把 img 放到 /sdcard/Download 后重试。" >&2
+  printf 'matches=%s\n' "$matches" >> "$log" 2>/dev/null || true
+  exit 1
+fi
 image=$matches
 tmp=$(mktemp -d "$MODDIR/.auxos.XXXXXX") || exit 1
 mnt=$(mktemp -d "$MODDIR/.esp.XXXXXX") || { rm -rf "$tmp"; exit 1; }
