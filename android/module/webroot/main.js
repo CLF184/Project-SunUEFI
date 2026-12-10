@@ -58,8 +58,9 @@ if (typeof document !== 'undefined') {
   let status = null, entries = [], selectedEntry = 'linux', busy = false, selectionChanged = false, messageKey = '';
   let storage = null, storagePlan = null, rootSize = '64', activeTab = 'boot', activeAction = '', activeJob = null, needsStorageReboot = false;
   const imageKinds = ['esp','root'];
+  const pendingImages = { esp: null, root: null };
   const checkedImages = () => imageKinds.filter(kind => $('update-' + kind).checked);
-  const imageAvailable = kind => (storage && storage.sources || []).some(item => item.kind === kind && item.selected && item.available);
+  const imageAvailable = kind => !!pendingImages[kind];
   const flashWarning = images => t(images.length === 2 ? 'flashWarning' : images[0] === 'esp' ? 'flashEspWarning' : 'flashRootWarning');
   const needsBootloaderConfirmation = () => (!status || !status.wrapped) && (!status || status.bootloader_confirm_required !== false);
   const installWarnings = () => {
@@ -158,10 +159,9 @@ if (typeof document !== 'undefined') {
       detail.textContent = item.present ? (item.filesystem === 'vfat' ? 'FAT32' : item.filesystem) + ' · ' + t(item.mounted ? 'mounted' : 'unmounted') : '—';
       box.append(name,capacity,detail); $('partition-list').append(box);
     }
-    const sources = storage.sources || [];
     for (const kind of ['esp','root']) {
-      const source = sources.find(item => item.kind === kind);
-      $('source-' + kind).textContent = source && source.selected ? source.name + ' · ' + sizeText(source.bytes) : t('notSelected');
+      const pending = pendingImages[kind];
+      $('source-' + kind).textContent = pending ? pending.name + ' · ' + sizeText(pending.bytes) : t('notSelected');
     }
     const caps = storage.capabilities || {};
     $('create-reason').textContent = storage.layout === 'existing' ? t('alreadyCreated') : caps.create ? t('createHint') : t('backendMissing');
@@ -207,14 +207,14 @@ if (typeof document !== 'undefined') {
     $('update-' + kind).checked = false;
     $('update-' + kind).addEventListener('change', () => { if (!busy && !storagePlan) renderStorage(); });
     $('choose-' + kind).addEventListener('click', () => { $('file-' + kind).value = ''; $('file-' + kind).click(); });
-    $('file-' + kind).addEventListener('change', async event => {
+    $('file-' + kind).addEventListener('change', event => {
       const file = event.target.files[0]; if (!file || busy || storagePlan) return;
       const hex = Array.from(new TextEncoder().encode(file.name), byte => byte.toString(16).padStart(2,'0')).join('');
-      $('update-' + kind).checked = false;
-      busy = true; activeAction = 'choose-' + kind; updateButtons(); say('selecting');
-      try { await nativeAction('storage-select',kind,hex,String(file.size)); await refreshStorage(); $('update-' + kind).checked = imageAvailable(kind); renderStorage(); say(''); }
-      catch (error) { errorMessage(error); }
-      finally { busy = false; updateButtons(); }
+      // Keep the choice in this page only. The backend selection record is
+      // written when the user actually starts the installation.
+      pendingImages[kind] = { name: file.name, hex, bytes: file.size };
+      $('update-' + kind).checked = true;
+      renderStorage(); updateButtons(); say('');
     });
   }
   $('storage-refresh').addEventListener('click', refreshStorage);
@@ -243,6 +243,14 @@ if (typeof document !== 'undefined') {
     try {
       const images = operation === 'flash' ? checkedImages() : [];
       if (operation === 'flash' && (!images.length || !images.every(imageAvailable))) throw new Error(t('selectImages'));
+      if (operation === 'flash') {
+        // Resolve and record the selected files only now, then build the plan.
+        for (const kind of images) {
+          const pending = pendingImages[kind];
+          if (!pending) throw new Error(t('selectImages'));
+          await nativeAction('storage-select', kind, pending.hex, String(pending.bytes));
+        }
+      }
       const argument = operation === 'flash' ? images.length === 2 ? 'both' : images[0] : ['create','resize'].includes(operation) ? rootSize : null;
       const plan = await nativeAction('storage-plan',operation === 'delete' ? 'delete-return' : operation,argument);
       if (operation === 'flash' && (!Array.isArray(plan.flash_images) || plan.flash_images.length !== images.length || !images.every(kind => plan.flash_images.includes(kind)))) throw new Error(t('invalid'));
@@ -270,7 +278,7 @@ if (typeof document !== 'undefined') {
         busy = false; needsStorageReboot = true; say('spacePending'); await refreshStorage(); updateButtons(); return;
       }
       if (result.status === 'completed' || result.status === 'success') {
-        for (const kind of imageKinds) $('update-' + kind).checked = false;
+        for (const kind of imageKinds) { $('update-' + kind).checked = false; pendingImages[kind] = null; }
         busy = false; activeJob = null; say('storageDone'); if (result.restart_required) $('message').textContent += ' ' + t('restartRequired');
         storage = null; await refreshStorage(); await refresh(false); updateButtons(); return;
       }
