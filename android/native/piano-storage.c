@@ -518,6 +518,11 @@ static void make_plan(struct plan *p, unsigned op, unsigned gib,
   if (p->esp_index == UINT32_MAX)
     p->esp_index = find_type_unique(g, esp_type);
   p->root_index = find(g, "sunuefi_root");
+  if (p->root_index != UINT32_MAX &&
+      memcmp(centry(g, p->root_index), root_type, 16))
+    p->root_index = UINT32_MAX;
+  if (p->root_index == UINT32_MAX)
+    p->root_index = find_type_unique(g, root_type);
   p->userdata_index = find(g, "userdata");
   need(p->userdata_index != UINT32_MAX, "找不到 Android userdata GPT 条目。");
   int pair = p->esp_index != UINT32_MAX && p->root_index != UINT32_MAX;
@@ -1133,6 +1138,90 @@ static void find_esp(void) {
   printf("{\"operation\":\"storage-find-esp\",\"partition\":%u,"
          "\"device\":\"%s\"}\n", index + 1, device);
 }
+static int gpt_name(const unsigned char *e, char name[128]) {
+  size_t used = 0;
+  for (unsigned i = 0; i < 36; i++) {
+    uint32_t c = (uint32_t)e[56 + i * 2] | (uint32_t)e[57 + i * 2] << 8;
+    if (!c)
+      break;
+    if (c >= 0xd800 && c <= 0xdbff) {
+      if (i + 1 >= 36)
+        return -1;
+      uint32_t d = (uint32_t)e[56 + (i + 1) * 2] |
+                   (uint32_t)e[57 + (i + 1) * 2] << 8;
+      if (d < 0xdc00 || d > 0xdfff)
+        return -1;
+      c = 0x10000 + ((c - 0xd800) << 10) + (d - 0xdc00);
+      ++i;
+    } else if (c >= 0xdc00 && c <= 0xdfff)
+      return -1;
+    // The name is embedded in the module JSON, so reject characters that
+    // would need escaping instead of carrying a second escaping layer here.
+    if (c < 0x20 || c == 0x7f || c == '"' || c == '\\')
+      return -1;
+    if (used + 4 >= 128)
+      return -1;
+    if (c < 0x80)
+      name[used++] = (char)c;
+    else if (c < 0x800) {
+      name[used++] = (char)(0xc0 | (c >> 6));
+      name[used++] = (char)(0x80 | (c & 63));
+    } else if (c < 0x10000) {
+      name[used++] = (char)(0xe0 | (c >> 12));
+      name[used++] = (char)(0x80 | ((c >> 6) & 63));
+      name[used++] = (char)(0x80 | (c & 63));
+    } else {
+      name[used++] = (char)(0xf0 | (c >> 18));
+      name[used++] = (char)(0x80 | ((c >> 12) & 63));
+      name[used++] = (char)(0x80 | ((c >> 6) & 63));
+      name[used++] = (char)(0x80 | (c & 63));
+    }
+  }
+  name[used] = 0;
+  return used && utf8_name((const unsigned char *)name) ? 0 : -1;
+}
+static void partition_name(const char *kind) {
+  int fd = disk_open(0);
+  struct gpt g;
+  read_gpt(fd, &g);
+  close(fd);
+  unsigned index = UINT32_MAX;
+  if (!strcmp(kind, "esp")) {
+    index = find_type_unique(&g, esp_type);
+  } else if (!strcmp(kind, "root")) {
+    index = find(&g, "sunuefi_root");
+    if (index != UINT32_MAX && memcmp(centry(&g, index), root_type, 16))
+      index = UINT32_MAX;
+    if (index == UINT32_MAX)
+      index = find_type_unique(&g, root_type);
+  } else {
+    need(0, "未知的分区类型。");
+  }
+  char name[128];
+  if (index == UINT32_MAX || gpt_name(centry(&g, index), name))
+    strcpy(name, "-");
+  puts(name);
+}
+static void find_root(void) {
+  int fd = disk_open(0);
+  struct gpt g;
+  read_gpt(fd, &g);
+  close(fd);
+  unsigned index = find(&g, "sunuefi_root");
+  if (index != UINT32_MAX && memcmp(centry(&g, index), root_type, 16))
+    index = UINT32_MAX;
+  if (index == UINT32_MAX)
+    index = find_type_unique(&g, root_type);
+  if (index == UINT32_MAX) {
+    puts("-");
+    return;
+  }
+  char device[4096];
+  need(snprintf(device, sizeof(device), "%s%u", disk_path, index + 1) <
+           (int)sizeof(device),
+       "分区节点过长。");
+  puts(device);
+}
 static void flash(const struct plan *p) {
   need(p->operation == FLASH, "计划不是镜像刷写。");
   int disk = current(p, 0);
@@ -1258,6 +1347,17 @@ int main(int argc, char **argv) {
   if (!strcmp(argv[1], "find-esp")) {
     need(argc == 2, "Usage: find-esp");
     find_esp();
+    return 0;
+  }
+  if (!strcmp(argv[1], "partition-name")) {
+    need(argc == 3 && (!strcmp(argv[2], "esp") || !strcmp(argv[2], "root")),
+         "Usage: partition-name esp|root");
+    partition_name(argv[2]);
+    return 0;
+  }
+  if (!strcmp(argv[1], "find-root")) {
+    need(argc == 2, "Usage: find-root");
+    find_root();
     return 0;
   }
   struct plan *p = calloc(1, sizeof(*p));

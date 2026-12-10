@@ -26,18 +26,26 @@ fi
 [ -n "$filename" ] || exit 2
 log=/sdcard/Download/SunUEFI-auxos-install.log
 printf 'file=%s bytes=%s\n' "$filename" "$bytes" > "$log" 2>/dev/null || true
-if [ -d /sdcard/Download ]; then
-  search_root=/sdcard/Download
-elif [ -d /storage/emulated/0/Download ]; then
-  search_root=/storage/emulated/0/Download
+# Use the same search root and depth as the storage image picker. Both start
+# at the shared storage root, do not follow directory symlinks and require one
+# exact name-and-size match.
+if [ -d /sdcard ]; then
+  search_root=/sdcard
+elif [ -d /storage/emulated/0 ]; then
+  search_root=/storage/emulated/0
 else
-  echo '找不到下载文件夹。' >&2; exit 1
+  echo '找不到本地共享存储。' >&2; exit 1
 fi
-matches=$(find -L "$search_root" -maxdepth 6 -type f -name "$filename" \
-  -size "${bytes}c" 2>/dev/null | head -n 2)
+search_root=$(realpath "$search_root" 2>/dev/null) || {
+  echo '无法访问本地共享存储。' >&2; exit 1;
+}
+# find -name takes a pattern; escape the characters that would change it.
+pattern=$(printf '%s' "$filename" | sed 's/[][*?\\]/\\&/g') || exit 2
+matches=$(find "$search_root" -maxdepth 32 -type f -size "${bytes}c" \
+  -name "$pattern" 2>/dev/null | head -n 2)
 count=$(printf '%s\n' "$matches" | grep -c . || true)
 if [ "$count" != 1 ]; then
-  echo "找不到唯一的所选镜像（匹配 $count 个）。请把 img 放到下载文件夹（Download）后重试。" >&2
+  echo "找不到唯一的所选镜像（匹配 $count 个）。请检查设备存储中的同名同大小文件后重试。" >&2
   printf 'matches=%s\n' "$matches" >> "$log" 2>/dev/null || true
   exit 1
 fi

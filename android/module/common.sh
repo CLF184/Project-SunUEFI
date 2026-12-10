@@ -41,18 +41,32 @@ piano_find_esp() {
   [ -b /dev/block/by-name/sunuefi_esp ] || return 1
   readlink -f /dev/block/by-name/sunuefi_esp
 }
+piano_find_root() {
+  piano_module=${MODPATH:-${MODDIR:-}}
+  piano_tool="$piano_module/bin/piano-storage"
+  if [ -x "$piano_tool" ]; then
+    piano_device=$("$piano_tool" find-root 2>/dev/null) || return 1
+    case "$piano_device" in
+      /dev/block/sd[a-z][0-9]*) [ -b "$piano_device" ] && printf '%s\n' "$piano_device" && return 0 ;;
+    esac
+    return 1
+  fi
+  [ -b /dev/block/by-name/sunuefi_root ] || return 1
+  readlink -f /dev/block/by-name/sunuefi_root
+}
 piano_partition_state() {
   esp=0; root=0
   [ -e "$1/sunuefi_esp" ] && esp=1
   [ -n "$(piano_find_esp 2>/dev/null || true)" ] && esp=1
   [ -e "$1/sunuefi_root" ] && root=1
+  [ -n "$(piano_find_root 2>/dev/null || true)" ] && root=1
   case "$esp:$root" in
     1:1) echo existing ;; 0:0) echo absent ;; *) echo incomplete; return 1 ;;
   esac
 }
 piano_linux_available() {
   [ "$(piano_partition_state /dev/block/by-name)" = existing ] || {
-    piano_fail "Linux requires an installed SunUEFI ESP and sunuefi_root pair."; return 1;
+    piano_fail "Linux requires an installed SunUEFI ESP and a Linux root partition."; return 1;
   }
 }
 piano_auxos_available() (

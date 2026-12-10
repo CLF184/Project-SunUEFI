@@ -28,8 +28,9 @@
 标准 Block I/O 以只读方式发布原厂 UFS。固件变量文件的写入范围见
 [变量持久化](boot/uefi-console.md#esp-中的-uefi-变量)。
 
-Fastboot 只对刷写 ESP 角色和 `sunuefi_root` 启用写入。ESP 角色按 LUN 0 上
-唯一的 EFI System Partition 定位，`sunuefi_esp` 是兼容命令别名。写前复核
+Fastboot 只对刷写 ESP 和 root 角色启用写入。ESP 角色按 LUN 0 上唯一的
+EFI System Partition 定位，root 角色按 LUN 0 上唯一的 Linux filesystem
+分区定位；`sunuefi_esp` 和 `sunuefi_root` 是兼容命令别名。写前复核
 介质标识、GUID 和范围，再卸载目标文件系统。每段写入后读回比较，
 最后同步设备缓存。Android sparse 镜像先检查整个结构，空洞保留原有数据。
 

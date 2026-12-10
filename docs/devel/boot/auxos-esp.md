@@ -6,7 +6,7 @@
 
 ## 转换
 
-镜像不随产品和仓库分发。用户在引导助手维护页选择本地 `auxos.img`，设备端 `android/native/piano-auxos-efi.c` 完成转换并写入 ESP；`tools/build_auxos_efi.py` 是同一转换的 PC 版本。
+镜像不随产品和仓库分发。用户在引导助手维护页选择本地 `auxos.img`，设备端 `android/native/piano-auxos-efi.c` 完成转换并写入 ESP；`tools/build_auxos_efi.py` 是同一转换的 PC 版本。设备端按存储页镜像选择相同的范围查找所选文件：本地共享存储根目录、最多 32 层、不跟随目录符号链接，同名同大小的文件必须唯一。
 
 转换读取 Android boot v0 镜像：
 

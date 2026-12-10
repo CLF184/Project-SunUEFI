@@ -118,6 +118,57 @@ check_android() {
     echo '请先在启动页选择 Android，再删除 Linux 分区。' >&2; return 1;
   }
 }
+rewrite_root_config() {
+  # The installed rootfs pins its own partition name in udev rules and
+  # /etc/piano/root-partname. After writing a root image, rewrite those fields
+  # to the names actually present in GPT. Defaults need no mount.
+  root_name=$("$NATIVE" partition-name root 2>/dev/null || true)
+  esp_name=$("$NATIVE" partition-name esp 2>/dev/null || true)
+  [ -n "$root_name" ] || root_name=-
+  [ -n "$esp_name" ] || esp_name=-
+  if [ "$root_name" = sunuefi_root ] && [ "$esp_name" = sunuefi_esp ]; then
+    return 0
+  fi
+  case "$root_name" in *[!A-Za-z0-9._-]*) echo 'Linux 分区名包含无法写入启动配置的字符。' >&2; return 1 ;; esac
+  case "$esp_name" in *[!A-Za-z0-9._-]*) echo 'ESP 分区名包含无法写入启动配置的字符。' >&2; return 1 ;; esac
+  rootdev=$(piano_find_root) || { echo '无法定位 Linux 系统分区。' >&2; return 1; }
+  mnt="$STATE/root-config.$$"
+  mkdir -p "$mnt" || { echo '无法创建 Linux 配置挂载点。' >&2; return 1; }
+  if ! mount -t ext4 -o rw,nosuid,nodev "$rootdev" "$mnt" 2>/dev/null; then
+    rmdir "$mnt" 2>/dev/null || true
+    echo '无法挂载 Linux 系统以更新启动配置。' >&2
+    return 1
+  fi
+  status=0
+  if [ -f "$mnt/etc/piano/root-partname" ]; then
+    printf '%s\n' "$root_name" > "$mnt/etc/piano/root-partname" || status=1
+  fi
+  policy="$mnt/etc/piano/root-policy.json"
+  if [ -f "$policy" ]; then
+    sed "s/\"root_partlabel\": \"[^\"]*\"/\"root_partlabel\": \"$root_name\"/" \
+      "$policy" > "$policy.new" && mv "$policy.new" "$policy" || {
+      rm -f "$policy.new"; status=1;
+    }
+  fi
+  rules="$mnt/etc/udev/rules.d/01-piano-protect-android.rules"
+  if [ -f "$rules" ]; then
+    if awk -v root="$root_name" -v esp="$esp_name" '
+      /ID_PART_ENTRY_NAME/ && /PIANOROOT/ { print "ENV{ID_FS_LABEL}==\"PIANOROOT\", ENV{ID_PART_ENTRY_NAME}==\"" root "\", ENV{ID_FS_TYPE}==\"ext4\", GOTO=\"release_end\""; next }
+      /ID_PART_ENTRY_NAME/ && /SUNUEFI_ESP/ { print "ENV{ID_FS_LABEL}==\"SUNUEFI_ESP\", ENV{ID_PART_ENTRY_NAME}==\"" esp "\", ENV{ID_FS_TYPE}==\"vfat\", GOTO=\"release_end\""; next }
+      { print }
+    ' "$rules" > "$rules.new" && mv "$rules.new" "$rules"; then
+      :
+    else
+      rm -f "$rules.new"
+      status=1
+    fi
+  fi
+  sync
+  umount "$mnt" || status=1
+  rmdir "$mnt" 2>/dev/null || true
+  [ "$status" = 0 ] || echo 'Linux 已写入，但启动配置未能完整更新。' >&2
+  return "$status"
+}
 run_job() {
   writer=
   interrupted() {
@@ -167,6 +218,7 @@ EOF
       done
       wait "$writer"
       writer=
+      rewrite_root_config || { echo 'Linux 已写入，但启动配置未能更新。' >&2; return 1; }
       ;;
     2)
       if [ "$userdata_bytes" != 0 ]; then
@@ -187,7 +239,7 @@ EOF
       }
       "$NATIVE" check-project "$plan" > /dev/null
       "$NATIVE" check-root "$plan" > /dev/null
-      rootdev=/dev/block/by-name/sunuefi_root
+      rootdev=$(piano_find_root) || { echo '无法定位 Linux 系统分区。' >&2; return 1; }
       progress running 10 '正在检查 Linux 文件系统。'
       check_rc=0; "$fsck" -pf "$rootdev" > "$STATE/$job.ext4.log" 2>&1 || check_rc=$?
       [ "$check_rc" -le 1 ] || { echo 'Linux 文件系统检查未通过，分区表保持不变。' >&2; return 1; }

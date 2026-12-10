@@ -29,7 +29,7 @@ ARM64 反汇编在 `0x3d82c` 附近检查设备路径，匹配 `/dev/block/dm` �
 
 模块的 `initrc/storage.rc` 导入 `/metadata/sunuefi/storage-early.rc`。SukiSU 将模块 init 配置拼入第二阶段 init，导入的 `late-fs` 动作排在原厂 vendor 配置之后：此时 vold 已建立并挂载解密映射，但 `post-fs-data`、APEX 数据挂载、应用和 KSU 的数据监测尚未启动。普通 `post-fs-data.sh` 比 KSU 数据监测更晚，不能代替这个入口。接入使用 SukiSU 自带的模块接口，不修改 BOOT；不支持该接口的管理器仍可使用引导功能，但不能发起空间归还。
 
-静态维护程序和 F2FS 工具保存在 `sunuefi_esp:/sunuefi/storage/`，不依赖早期尚未就绪的动态链接环境。早期 init 将 ESP 临时挂载到 `/mnt/vendor/sunuefi_esp` 后执行，完成后卸载。`/metadata/sunuefi/` 只保存 init 配置，vold 的原有密钥、persist 和其他目录保持不变。安装时先挂载 ESP，再原子更新程序和配置，预览、执行与重启前核对早期程序内容和管理器生成的导入项。
+静态维护程序和 F2FS 工具保存在 `sunuefi_esp:/sunuefi/storage/`，不依赖早期尚未就绪的动态链接环境。早期 init 将 ESP 临时挂载到 `/mnt/vendor/sunuefi_esp` 后执行，完成后卸载。存储页和计划把 ESP、root 分别定位为 LUN 0 上唯一的 EFI System Partition 和唯一的 Linux filesystem 分区；分区名可以由创建者决定，读不到名字时显示 `-`。刷写 root 镜像后，助手会挂载 root 并按实际 GPT 分区名改写 `/etc/piano/root-partname`、`root-policy.json` 的 `root_partlabel` 和 udev 保护规则，否则 udev 会把改名后的 root 当成 Android 分区设为只读。`/metadata/sunuefi/` 只保存 init 配置，vold 的原有密钥、persist 和其他目录保持不变。安装时先挂载 ESP，再原子更新程序和配置，预览、执行与重启前核对早期程序内容和管理器生成的导入项。
 
 确认归还后，程序从已有操作记录提取任务编号和目标容量，核对当前明文 F2FS 的 UUID，写入一个仅 root 可读写的一次性请求。下次启动由 init 同步执行：
 

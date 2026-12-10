@@ -49,11 +49,20 @@ partition_json() {
 
 esp_path=$(piano_find_esp 2>/dev/null || true)
 [ -n "$esp_path" ] || esp_path=/dev/block/by-name/sunuefi_esp
-esp=$(partition_json sunuefi_esp "$esp_path")
-root=$(partition_json sunuefi_root)
+root_path=$(piano_find_root 2>/dev/null || true)
+[ -n "$root_path" ] || root_path=/dev/block/by-name/sunuefi_root
+esp_name=-; root_name=-
+if [ "$backend" = true ]; then
+  esp_name=$("$MODDIR/bin/piano-storage" partition-name esp 2>/dev/null || true)
+  root_name=$("$MODDIR/bin/piano-storage" partition-name root 2>/dev/null || true)
+fi
+[ -n "$esp_name" ] || esp_name=-
+[ -n "$root_name" ] || root_name=-
+esp=$(partition_json "$esp_name" "$esp_path")
+root=$(partition_json "$root_name" "$root_path")
 present_esp=false; present_root=false
 [ ! -b "$esp_path" ] || present_esp=true
-[ ! -b /dev/block/by-name/sunuefi_root ] || present_root=true
+[ ! -b "$root_path" ] || present_root=true
 case "$present_esp:$present_root" in
   true:true) layout=existing ;;
   false:false) layout=absent ;;
