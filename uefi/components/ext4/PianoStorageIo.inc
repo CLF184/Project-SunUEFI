@@ -150,6 +150,9 @@ EFI_STATUS PianoStorageOpen(CONST CHAR16 *Name,PIANO_STORAGE_PARTITION *P){
   if(S!=EFI_SUCCESS)return S;
   PIANO_STORAGE_PARTITION Found={0},Named={0};
   UINTN FoundLun=0,NameMatches=0;
+  CONST CHAR16 *Preferred=NULL;
+  if(Slot==1)Preferred=L"sunuefi_esp";
+  else if(Slot==2)Preferred=L"sunuefi_root";
   for(UINTN I=0;I<Count;++I){
     EFI_PARTITION_INFO_PROTOCOL *Info=NULL;EFI_DEVICE_PATH_PROTOCOL *Path=NULL;EFI_BLOCK_IO_PROTOCOL *Block=NULL;
     if(gBS->HandleProtocol(Handles[I],&gEfiPartitionInfoProtocolGuid,(VOID **)&Info)!=EFI_SUCCESS||!Info||
@@ -176,12 +179,12 @@ EFI_STATUS PianoStorageOpen(CONST CHAR16 *Name,PIANO_STORAGE_PARTITION *P){
        Info->Info.Gpt.StartingLBA<mGpts[LunIndex].FirstUsable||Info->Info.Gpt.EndingLBA>mGpts[LunIndex].LastUsable)continue;
     FoundLun=LunIndex;
     Found=(PIANO_STORAGE_PARTITION){U->Lun,4096,Block->Media->MediaId,Hd->PartitionStart,Hd->PartitionSize,Info->Info.Gpt.UniquePartitionGUID,&mFilePartitions[Slot]};++Matches;
-    if(Slot==2&&!StrnCmp(Info->Info.Gpt.PartitionName,L"sunuefi_root",36)){Named=Found;++NameMatches;}
+    if(Preferred&&!StrnCmp(Info->Info.Gpt.PartitionName,Preferred,36)){Named=Found;++NameMatches;}
   }
-  // Root keeps the old name as the preferred identity when several Linux
-  // filesystem partitions exist; a renamed root is still found by type when
-  // that type is unique.
-  if(Slot==2&&NameMatches==1){Found=Named;Matches=1;}
+  // ESP and root keep their old names as the preferred identity when several
+  // partitions share the role type; a renamed partition is still found by
+  // type when that type is unique.
+  if(Preferred&&NameMatches==1){Found=Named;Matches=1;}
   gBS->FreePool(Handles);if(Matches!=1)return Matches?EFI_COMPROMISED_DATA:EFI_NOT_FOUND;
   if(!Found.Blocks||Found.First>MAX_UINT32||Found.Blocks-1>MAX_UINT32-Found.First)return EFI_UNSUPPORTED;
   if(StorageWriteProtected(FoundLun))return EFI_WRITE_PROTECTED;

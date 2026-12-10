@@ -1128,7 +1128,11 @@ static void find_esp(void) {
   struct gpt g;
   read_gpt(fd, &g);
   close(fd);
-  unsigned index = find_type_unique(&g, esp_type);
+  unsigned index = find(&g, "sunuefi_esp");
+  if (index != UINT32_MAX && memcmp(centry(&g, index), esp_type, 16))
+    index = UINT32_MAX;
+  if (index == UINT32_MAX)
+    index = find_type_unique(&g, esp_type);
   need(index != UINT32_MAX,
        "找不到唯一的 LUN 0 EFI 分区，或存在多个候选。");
   char device[4096];
@@ -1187,7 +1191,11 @@ static void partition_name(const char *kind) {
   close(fd);
   unsigned index = UINT32_MAX;
   if (!strcmp(kind, "esp")) {
-    index = find_type_unique(&g, esp_type);
+    index = find(&g, "sunuefi_esp");
+    if (index != UINT32_MAX && memcmp(centry(&g, index), esp_type, 16))
+      index = UINT32_MAX;
+    if (index == UINT32_MAX)
+      index = find_type_unique(&g, esp_type);
   } else if (!strcmp(kind, "root")) {
     index = find(&g, "sunuefi_root");
     if (index != UINT32_MAX && memcmp(centry(&g, index), root_type, 16))

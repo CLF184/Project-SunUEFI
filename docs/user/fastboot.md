@@ -60,8 +60,9 @@ fastboot -s SunUEFI-piano reboot
 ```
 
 支持原始镜像和 Android sparse 镜像；大镜像由电脑端 fastboot 按下载上限拆分。
-SunUEFI Fastboot 只允许刷写 ESP 和 root 角色。ESP 自动定位为 LUN 0 上唯一的
-EFI System Partition，root 自动定位为 LUN 0 上唯一的 Linux filesystem 分区；
+SunUEFI Fastboot 只允许刷写 ESP 和 root 角色。两个角色都先按 GPT 分区名
+`sunuefi_esp`／`sunuefi_root` 定位（要求类型匹配）；名字不存在或类型不符时，
+再使用 LUN 0 上唯一的 EFI System Partition 或唯一的 Linux filesystem 分区。
 命令中的 `sunuefi_esp` 和 `sunuefi_root` 是这两个角色的兼容名称。
 对这两个分区，
 `erase` 会清零整个分区，`flash` 写入镜像覆盖的范围，sparse 空洞保留原有数据。
