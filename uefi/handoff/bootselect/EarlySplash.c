@@ -114,10 +114,12 @@ VOID PianoEarlyDrawChoice(unsigned Target,unsigned Seconds,int HaveKeys,int Init
     if(Selected)Text("SELECTED",1950,Y+56,8,0x4273E2);
   }
   Rect(690,1690,1900,130,0xFFFFFF);
-  CHAR8 Count[]="AUTO START IN 3 SECONDS";Count[14]=(CHAR8)('0'+Seconds);
-  Text(Count,700,1710,8,0x656B75);
-  Rect(700,1805,1800,8,0xE9EDF3);
-  if(Seconds)Rect(700,1805,600*Seconds,8,0x4273E2);
+  if(Seconds) {
+    CHAR8 Count[]="AUTO START IN 3 SECONDS";Count[14]=(CHAR8)('0'+Seconds);
+    Text(Count,700,1710,8,0x656B75);
+    Rect(700,1805,1800,8,0xE9EDF3);
+    Rect(700,1805,600*Seconds,8,0x4273E2);
+  }
   Rect(0,1880,FRAME_WIDTH,256,0xFFFFFF);
   Text(HaveKeys?"VOLUME UP  PREVIOUS     VOLUME DOWN  NEXT":"CONTINUING SAVED STARTUP",192,1910,6,0x656B75);
   if(HaveKeys)Text("POWER  CONFIRM     THIS CHOICE IS FOR THIS BOOT ONLY",192,2010,5,0x848A94);
@@ -143,7 +145,7 @@ unsigned PianoEarlyChoose(CONST VOID *Fdt,unsigned DefaultTarget) {
   unsigned Result=DefaultTarget;
   unsigned Selected=DefaultTarget==PIANO_BOOT_REQUEST_LINUX||DefaultTarget==PIANO_BOOT_REQUEST_SETUP?
     PIANO_SELECT_RECOVERY:DefaultTarget;
-  unsigned Seconds=3,Shown=3,Samples=0;
+  unsigned Seconds=3,Samples=0;
   PianoEarlyDrawChoice(Selected,Seconds,HaveKeys,1);
   // Count the full three seconds after the first frame has reached memory.
   UINT64 Start=PianoEarlyCounter(),Deadline=Start+Frequency*3,LastPoll=Start,PowerPressed=0;
@@ -151,12 +153,16 @@ unsigned PianoEarlyChoose(CONST VOID *Fdt,unsigned DefaultTarget) {
   // confirm. Require fresh debounced edges after the initial snapshot.
   for(;;) {
     UINT64 NowTicks=PianoEarlyCounter();
-    if(NowTicks>=Deadline)break;
-    Seconds=(unsigned)((Deadline-NowTicks+Frequency-1)/Frequency);
-    if(Seconds!=Shown) {Shown=Seconds;PianoEarlyDrawChoice(Selected,Seconds,HaveKeys,0);}
+    if(Deadline) {
+      if(NowTicks>=Deadline)break;
+      unsigned Remaining=(unsigned)((Deadline-NowTicks+Frequency-1)/Frequency);
+      if(Remaining!=Seconds) {Seconds=Remaining;PianoEarlyDrawChoice(Selected,Seconds,HaveKeys,0);}
+    }
     if(HaveKeys && NowTicks-LastPoll>=Frequency/50) {
       LastPoll=NowTicks;
       if(!PianoEarlyKeysSample(&Keys,&Now)) {
+        // Keep polling for confirmation after the user canceled auto-start.
+        if(!Deadline) {Samples=0;continue;}
         HaveKeys=0;PianoEarlyDrawChoice(Selected,Seconds,0,0);continue;
       }
       if(Now!=Candidate) {Candidate=Now;Samples=1;continue;}
@@ -180,9 +186,8 @@ unsigned PianoEarlyChoose(CONST VOID *Fdt,unsigned DefaultTarget) {
         }
         if(Pressed&(PIANO_EARLY_KEY_UP|PIANO_EARLY_KEY_DOWN)) {
           Result=Selected;
-          Shown=Seconds=3;
-          PianoEarlyDrawChoice(Selected,3,HaveKeys,0);
-          Deadline=PianoEarlyCounter()+Frequency*3;
+          Deadline=0;
+          PianoEarlyDrawChoice(Selected,0,HaveKeys,0);
         }
       }
       if(Pressed&PIANO_EARLY_KEY_POWER)PowerPressed=NowTicks;

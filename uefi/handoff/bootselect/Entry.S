@@ -54,8 +54,7 @@ _start:
   mov x2, x22
   bl PianoBootSelectTrace
 .Ltrace_stock_done:
-  // Enter the stock primary_entry directly after the inherited-framebuffer
-  // picker. Stock Recovery is its default unless explicitly overridden by keys.
+  // Enter the stock primary_entry with the original ABL arguments.
   ldr w8, [x20, #44]
   sbfx x8, x8, #0, #26
   add x4, x19, #4

@@ -9,9 +9,9 @@
 普通重启进入持久Linux路线已有实机记录，不再以ABL `fastboot continue`作为必要入口：`内部记录目录 USB网络上线不能证明UEFI USB core或全生命周期fastboot已正常；当前核心仅在USB启动失败且回滚已证实安全时允许继续ESP启动，USB完整初始化仍需单独验证。
 
 之前 Mi Recovery 检查使用 target0（无 Linux 偏好），持久 NEXT2 与
-`reboot recovery` 的组合没有由这次历史记录证明。当前选择器在读取
-NEXT 请求页前处理原厂 Recovery：默认交还原厂 GKI，保留 ABL 的 DTB／initrd
-和普通开机偏好；只有早期窗口中的主动按键选择才能改为进入 UEFI。
+`reboot recovery` 的组合没有由这次历史记录证明。当前选择器检测到
+原厂 Recovery 请求后，跳过启动菜单和 NEXT 请求页，带着 ABL 提供的
+DTB 和 initrd 直接交回原厂 GKI。保存的普通开机路线继续有效。
 
 标识依据是`内部记录目录 Bootmode/MNTParam；`mtdoops.boot_mode=1`只作交叉记录，不加入猜测的识别别名。ABL同次记录同时Loaded Partition boot/recovery，不能简单假设Recovery必定绕过BOOT包装。主机必要检查使用完整捕获FDT与该Recovery命令行：普通路由返回CRC target2，Recovery路由返回原厂入口0；把NEXT两页设置不可读仍能返回，且内容不变。它是C分支检查，不是完整Recovery FDT捕获或实机重启，结果保存在`内部记录目录
 
@@ -31,9 +31,9 @@ NEXT 请求页前处理原厂 Recovery：默认交还原厂 GKI，保留 ABL 的
 
 ## 当前选择器
 
-原厂 Recovery 请求忽略保存的 UEFI／Linux／设置路线，默认跳回原厂 GKI，
-保留 ABL 提供的 Recovery DTB 与 initrd。早期选择窗口仍显示，用户主动
-按键选择 UEFI 时才覆盖这一默认值；不会清除原来保存的普通开机路线。
+原厂 Recovery 由 ABL 在 `/chosen/bootargs` 中通过
+`bootmonitor.bootmode=recovery` 标记。选择器在显示菜单前处理这个标记，
+优先进入原厂 GKI，保留原厂的 Recovery 启动参数。
 
 前置选择器支持合体镜像自有区域中的请求页。两份 4 KiB 页位于原厂 GKI 工作区之后、selector 之前；每份含 64 字节记录：magic、版本、序号、目标、CRC32、当前 APP 标识和保留字节。最高有效序号决定目标；同序号冲突、旧载荷标识、两份均损坏时保留原厂路径。默认两份都是“无请求”。
 

@@ -287,11 +287,11 @@ class BootSelectTests(unittest.TestCase):
         frontend[values['bootselect_metadata']:values['bootselect_metadata'] + 128] = bytes(m)
         frontend.extend(b'\0' * (span - len(frontend)))
         blob = out / 'frontend.bin'
-        for mode in ('normal', 'recovery', 'charging', 'normal-nop', 'recovery-nop'):
+        for mode in ('normal', 'recovery', 'stock-recovery', 'charging', 'normal-nop', 'recovery-nop'):
             scenario_frontend = bytearray(frontend)
             if mode.endswith('-nop'):
                 struct.pack_into('<I', scenario_frontend, values['bootselect_metadata'] + 40, 0xD503201F)
-            if mode == 'charging':
+            if mode in ('stock-recovery', 'charging'):
                 # Trap any picker entry in this temporary binary copy. A
                 # NORMAL result alone would not prove that no picker drew or
                 # initialized keys before continuing to the original kernel.
@@ -305,7 +305,9 @@ class BootSelectTests(unittest.TestCase):
             # The extra spaces place these 64-bit initrd cells at offset % 8=4.
             # Run with SCTLR.A=1 so the compiler cannot silently widen readers.
             args = b'sunuefi.boot=uefi    \0' if mode.startswith('recovery') else b'bootmonitor.bootmode=normal    \0'
-            if mode == 'charging':
+            if mode == 'stock-recovery':
+                args = b'bootmonitor.bootmode=recovery sunuefi.boot=uefi\0'
+            elif mode == 'charging':
                 args = b'bootmonitor.bootmode=poweroff_cg sunuefi.boot=uefi\0'
             data = dtb(args, initrd=(0xB6000000, 0xB6010000))
             if data.index(struct.pack('>Q', 0xB6000000)) % 8 != 4:
@@ -314,7 +316,7 @@ class BootSelectTests(unittest.TestCase):
             self.assertEqual(data.index(struct.pack('>Q', 0xB6000000)) % 8, 4)
             tree = out / 'tree.bin'; tree.write_bytes(data)
             source = out / 'harness.S'
-            harness = HARNESS.replace('@FRONT@', str(blob)).replace('@DTB@', str(tree))
+            harness = HARNESS.replace('@FRONT@', blob.as_posix()).replace('@DTB@', tree.as_posix())
             if mode.endswith('-nop'):
                 harness = harness.replace('0xfa405a4d', '0xD503201F')
             source.write_text(harness)
@@ -327,7 +329,7 @@ class BootSelectTests(unittest.TestCase):
                                      '-nodefaults', '-serial', 'none', '-monitor', 'none',
                                      '-semihosting-config', 'enable=on,target=native', '-kernel', elf], capture_output=True, text=True, timeout=15)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            expected = 'normal' if mode == 'charging' else mode.removesuffix('-nop')
+            expected = 'recovery' if mode.startswith('recovery') else 'normal'
             self.assertIn('PASS ' + expected, result.stdout + result.stderr)
 
 

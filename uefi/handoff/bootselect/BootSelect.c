@@ -232,22 +232,11 @@ int PianoBootSelectEntry(const PIANO_BOOT_SELECT_META *M, const void *Fdt, uint6
   R = Walk(Fdt, (size_t)(KERNEL_END - Address < PIANO_SELECT_MAX_FDT ? KERNEL_END - Address : PIANO_SELECT_MAX_FDT));
   if(!R.Valid || !PianoBootSelectRecoveryLayout(M, Base, SelectorBytes, Address, R.Total, R.Initrd, R.InitrdBytes))
     return PIANO_SELECT_NORMAL;
-  // ABL explicitly marks power-off charging with this same bootmode key.
-  // Enter the untouched stock kernel before the picker, keys or NEXT reads;
-  // Android retains its original charging animation and power-on behavior.
-  if(R.StockCharging) {
+  // Preserve ABL's Recovery and power-off charging requests by entering the
+  // stock kernel before the picker, key polling or NEXT reads.
+  if(R.StockRecovery || R.StockCharging) {
     Trace(4,Base,Address);
     return PIANO_SELECT_NORMAL;
-  }
-  // Recovery ignores the saved NEXT route and persistent UEFI bootarg. Keep
-  // the early picker so only a deliberate key choice can override Recovery.
-  if(R.StockRecovery) {
-    Trace(4,Base,Address);
-#if defined(__aarch64__) && defined(PIANO_EARLY_CHOOSER)
-    return PianoEarlyChoose(Fdt,PIANO_SELECT_NORMAL);
-#else
-    return PIANO_SELECT_NORMAL;
-#endif
   }
   uint64_t Pages = (M->OriginalImageSize + 4095U) & ~4095ULL;
   if(Pages <= M->SelectorOffset && PIANO_BOOT_REQUEST_PAGES_BYTES <= M->SelectorOffset-Pages)
