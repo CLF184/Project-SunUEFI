@@ -12,7 +12,7 @@ SunUEFI 引导助手在 Android 中安装和维护合体 BOOT，提供 Android�
 
 页面分为 **启动、存储、维护** 三页，横屏使用侧边导航，竖屏使用底部导航。启动页提供 Android、UEFI、Windows 三条路线。选择 UEFI 后，已安装的 Linux 会默认选中并直接启动；启动菜单作为另一入口保留。没有 Linux 启动文件时，仅显示启动菜单。选择 Windows 会检查 ESP 上是否已安装 AuxOsBoot.efi，保存后开机直接进入 AuxOS。选择目标后点击 **保存并重启**，以后普通开机和重启沿用该选择，直到再次更改。
 
-普通开机时，合体 BOOT 显示 Android／UEFI／Windows 选择页。约三秒内没有操作时，按保存的路线启动。音量上和音量下切换选项并取消本次自动启动，短按并松开电源键确认。临时选择只对本次启动有效。检测到原厂 Recovery 请求时，合体 BOOT 跳过选择页，由原厂内核继续进入 Recovery。
+普通开机时，合体 BOOT 显示 Android／UEFI／Windows／Recovery 选择页。约三秒内没有操作时，按保存的路线启动。音量上和音量下切换选项并取消本次自动启动，短按并松开电源键确认。选择 Recovery 会重启进入小米原厂 Recovery。临时选择只对本次启动有效。检测到原厂 Recovery 请求时，合体 BOOT 跳过选择页，由原厂内核继续进入 Recovery。
 
 存储页显示独立存储分区的容量，并通过 Android 的本地文件选择器选择 ESP／root 镜像，不要求把文件放进固定目录。0.5.2 起同时接受原始镜像与 Android 稀疏镜像，按展开后的大小检查容量，流式写入并读回校验。新建分区时默认使用 `sunuefi_esp` 和 `sunuefi_root` 名称；已有分区不要求使用这些名字。固件和助手先按这两个名字定位（要求类型匹配），名字不存在或类型不符时选取 LUN 0 上唯一的 EFI System Partition 和唯一的 Linux filesystem 分区；分区名读不到时存储页显示 `-`。刷写 root 镜像后，助手按实际分区名改写 rootfs 的 `/etc/piano/root-partname`、`root-policy.json` 和 udev 保护规则，避免改名后系统被当成 Android 分区设为只读。页面提供镜像安装、创建分区、调整 root 容量和删除并归还 Android 空间的操作入口；执行前展示计划。新设备上的首次分区尚未完成实机验证。空间归还通过 SukiSU 的早期 init 接口，在下次启动时离线扩大 F2FS，完成后继续 Android；缺少早期入口时在删除前拒绝。机制和容量检查见 [Android 存储扩容](android-storage.md)。
 

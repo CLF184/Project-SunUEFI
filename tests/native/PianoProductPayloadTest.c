@@ -109,7 +109,7 @@ int main(int argc,char **argv){
   assert(PianoProductValidateSimpleInit(&v)==EFI_SECURITY_VIOLATION);embedded->ImageBase=original_base;
   bank[IMAGE_SECOND+700]^=1;assert(PianoProductValidateSimpleInit(&v)==EFI_SECURITY_VIOLATION);bank[IMAGE_SECOND+700]^=1;
   assert(PianoProductReleaseSimpleInit(&v)==EFI_SUCCESS);
-  for(UINT32 Target=1;Target<=4;++Target){
+  for(UINT32 Target=1;Target<=PIANO_PRODUCT_STARTUP_RECOVERY;++Target){
     embedded->Version=2;embedded->BootTarget=Target;
     assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SUCCESS && PianoProductPayloadBootTarget()==Target);
     assert(PianoProductValidateSimpleInit(&v)==EFI_SUCCESS);
@@ -121,7 +121,7 @@ int main(int argc,char **argv){
   embedded->BootTarget=4;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SUCCESS);
   assert(PianoProductReleaseSimpleInit(&v)==EFI_SUCCESS);
   embedded->BootTarget=0;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SECURITY_VIOLATION);
-  embedded->BootTarget=5;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SECURITY_VIOLATION);
+  embedded->BootTarget=PIANO_PRODUCT_STARTUP_RECOVERY+1;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SECURITY_VIOLATION);
   init(argv[1]);mGeneration=MAX_UINTN;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_OUT_OF_RESOURCES);
   puts("Product payload actual C: bounded handoff/FDT/APPv1/digests/PE, stale loans and no-free release passed; no hardware.");return 0;
 }

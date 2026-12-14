@@ -90,7 +90,7 @@ STATIC BOOLEAN UiAction(UINT32 Action) {
     || Action==PIANO_PRODUCT_ACTION_BOOT_PICKER;
 }
 STATIC EFI_STATUS QueueAction(PIANO_PRODUCT_RUNTIME_PROTOCOL *This,UINT32 Action,
-  PIANO_BOOT_SELECTION Selection,UINT16 Number) {
+  PIANO_BOOT_SELECTION Selection,UINT16 Number,BOOLEAN FromStartup) {
   if(This!=&mRuntime || Action<PIANO_PRODUCT_ACTION_SIMPLEINIT ||
      Action>PIANO_PRODUCT_ACTION_BOOT_PICKER)return EFI_INVALID_PARAMETER;
   UINT32 ResetTarget=Action>=PIANO_PRODUCT_ACTION_REQUEST_SHUTDOWN &&
@@ -102,7 +102,8 @@ STATIC EFI_STATUS QueueAction(PIANO_PRODUCT_RUNTIME_PROTOCOL *This,UINT32 Action
   if(Typed)Action=PIANO_PRODUCT_ACTION_RETURN_CORE;
   UINT64 Mask=Critical();EFI_STATUS S=EFI_SUCCESS;
   if(!mAlive)S=EFI_ABORTED;
-  else if(Typed && Reason!=PianoUsbServiceActionBoot && !UiAction(mReport.ActiveAction))S=EFI_ACCESS_DENIED;
+  else if(Typed && Reason!=PianoUsbServiceActionBoot && !UiAction(mReport.ActiveAction) &&
+    !(FromStartup && ResetTarget==PIANO_PRODUCT_RESET_RECOVERY))S=EFI_ACCESS_DENIED;
   else if(Typed && mReport.PendingAction==PIANO_PRODUCT_ACTION_RETURN_CORE && mReport.RequestedCoreAction!=Reason)S=EFI_ACCESS_DENIED;
   else if(Typed && mReport.PendingAction==PIANO_PRODUCT_ACTION_RETURN_CORE && mReport.RequestedResetTarget!=ResetTarget)S=EFI_ACCESS_DENIED;
   else if(Typed && Reason==PianoUsbServiceActionBoot && mReport.PendingAction==PIANO_PRODUCT_ACTION_RETURN_CORE &&
@@ -122,7 +123,7 @@ STATIC EFI_STATUS QueueAction(PIANO_PRODUCT_RUNTIME_PROTOCOL *This,UINT32 Action
   EndCritical(Mask);return S;
 }
 STATIC EFI_STATUS EFIAPI Request(PIANO_PRODUCT_RUNTIME_PROTOCOL *This,UINT32 Action) {
-  return QueueAction(This,Action,PianoBootSystems,0);
+  return QueueAction(This,Action,PianoBootSystems,0,FALSE);
 }
 STATIC EFI_STATUS EFIAPI SelectBootOption(PIANO_PRODUCT_RUNTIME_PROTOCOL *This,UINT16 Number) {
   if(This!=&mRuntime)return EFI_INVALID_PARAMETER;
@@ -130,7 +131,7 @@ STATIC EFI_STATUS EFIAPI SelectBootOption(PIANO_PRODUCT_RUNTIME_PROTOCOL *This,U
      mReport.ActiveAction!=PIANO_PRODUCT_ACTION_SETUP &&
      mReport.ActiveAction!=PIANO_PRODUCT_ACTION_BOOT_PICKER)return EFI_ACCESS_DENIED;
   if(UsbBulkInProgress())return EFI_NOT_READY;
-  return QueueAction(This,PIANO_PRODUCT_ACTION_REQUEST_BOOT_STABLE,PianoBootSelected,Number);
+  return QueueAction(This,PIANO_PRODUCT_ACTION_REQUEST_BOOT_STABLE,PianoBootSelected,Number,FALSE);
 }
 STATIC BOOLEAN EFIAPI IsSimpleInitOption(PIANO_PRODUCT_RUNTIME_PROTOCOL *This,
   CONST EFI_DEVICE_PATH_PROTOCOL *Path) {
@@ -388,7 +389,7 @@ STATIC EFI_STATUS QueueStartupDefault(VOID) {
   UINT64 Mask=Critical();
   EFI_STATUS Status=EFI_SUCCESS;
   if(mReport.PendingAction==PIANO_PRODUCT_ACTION_NONE)
-    Status=QueueAction(&mRuntime,mReport.StartupDefaultAction,PianoBootAutomatic,0);
+    Status=QueueAction(&mRuntime,mReport.StartupDefaultAction,PianoBootAutomatic,0,FALSE);
   EndCritical(Mask);
   return Status;
 }
@@ -397,6 +398,12 @@ EFI_STATUS PianoBootPolicyStartupWindow(UINTN Milliseconds) {
   if(!mReport.Initialized || !mReport.ProtocolInstalled)return EFI_NOT_READY;
   if(mStartupWindowUsed || mStartupWindow || mReport.Pumping || mReport.Dispatching || mReport.Retained)return EFI_ACCESS_DENIED;
   EFI_STATUS S=AtApp();if(S!=EFI_SUCCESS)return S;
+  // The early picker already confirmed this choice. Skip the UEFI key window
+  // and deliver the same typed reset request used by the interactive menu.
+  if(mReport.StartupDefaultAction==PIANO_PRODUCT_ACTION_REQUEST_RECOVERY) {
+    mStartupWindowUsed=TRUE;
+    return QueueAction(&mRuntime,PIANO_PRODUCT_ACTION_REQUEST_RECOVERY,PianoBootSystems,0,TRUE);
+  }
   if(!gBS->Stall)return EFI_UNSUPPORTED;
   UINT64 First,Last;UINT64 Frequency=GetPerformanceCounterProperties(&First,&Last);
   if(!Frequency || First==Last)return EFI_UNSUPPORTED;
@@ -439,14 +446,15 @@ Done:
   return S;
 }
 EFI_STATUS PianoBootPolicySetStartupTarget(UINT32 Target) {
-  if(Target>4)return EFI_INVALID_PARAMETER;
+  if(Target>PIANO_PRODUCT_STARTUP_RECOVERY)return EFI_INVALID_PARAMETER;
   if(!mReport.Initialized || !mReport.ProtocolInstalled)return EFI_NOT_READY;
   if(mStartupWindowUsed || mStartupWindow || mReport.Pumping || mReport.Dispatching || mReport.Retained)return EFI_ACCESS_DENIED;
   EFI_STATUS S=AtApp();if(S!=EFI_SUCCESS)return S;
   // Target 4 is the early selector's WINDOWS choice. It reuses the boot latch
   // so the owner ledger retires UFS and storage before the AuxOS handoff; the
   // Core chooses the AuxOS payload instead of the installed Linux image.
-  if(Target)mReport.StartupDefaultAction=(Target==2||Target==4)?PIANO_PRODUCT_ACTION_REQUEST_BOOT_STABLE:
+  if(Target==PIANO_PRODUCT_STARTUP_RECOVERY)mReport.StartupDefaultAction=PIANO_PRODUCT_ACTION_REQUEST_RECOVERY;
+  else if(Target)mReport.StartupDefaultAction=(Target==2||Target==4)?PIANO_PRODUCT_ACTION_REQUEST_BOOT_STABLE:
     Target==3?PIANO_PRODUCT_ACTION_SETUP:PIANO_PRODUCT_ACTION_SIMPLEINIT;
   return EFI_SUCCESS;
 }
