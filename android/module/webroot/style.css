@@ -17,7 +17,7 @@ button:focus-visible,summary:focus-visible { outline:3px solid #92c7c1; outline-
 .health { margin-left:auto; font-size:13px; }
 .boot-card { padding:28px; border-radius:28px; background:linear-gradient(145deg,#fff,#fcfcfd); box-shadow:0 4px 24px #24364a04,inset 0 1px 0 #fff; }
 fieldset { padding:0; margin:0; border:0; min-width:0; }
-.routes { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; }
+.routes { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
 .route { position:relative; cursor:pointer; }
 .route input { position:absolute; opacity:0; width:1px; height:1px; }
 .route-content { display:flex; align-items:center; gap:14px; min-height:110px; padding:20px; border:2px solid transparent; background:#f3f4f6; border-radius:22px; transition:background-color .16s,border-color .16s; }
@@ -29,7 +29,7 @@ fieldset { padding:0; margin:0; border:0; min-width:0; }
 .android-icon svg { fill:var(--accent); }
 .uefi-icon svg { stroke:#666497; }
 .windows-icon svg { stroke:#2f6fb3; }
-.route-copy { display:flex; flex-direction:column; gap:6px; }
+.route-copy { display:flex; flex-direction:column; min-width:0; gap:6px; }
 .route-copy strong { font-size:20px; font-weight:600; }
 .route-copy small { font-size:13px; color:var(--muted); }
 .radio-mark { margin-left:auto; width:20px; height:20px; flex-shrink:0; border:1.5px solid #b9bec5; border-radius:50%; }
@@ -42,6 +42,7 @@ fieldset { padding:0; margin:0; border:0; min-width:0; }
 .hint { color:var(--muted); font-size:14px; line-height:1.6; margin:22px 0 18px; }
 .primary { display:flex; align-items:center; justify-content:center; gap:14px; width:100%; min-height:58px; border-radius:20px; background:linear-gradient(110deg,#1b8778,#176f67); color:#fff; font-size:17px; font-weight:600; }
 .primary svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.boot-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
 .tools { margin-top:28px; }
 .tools h2 { margin:0 8px 12px; color:var(--muted); font-size:15px; font-weight:500; }
 .tool-list { background:#fff; border-radius:26px; overflow:hidden; }
@@ -68,7 +69,7 @@ dialog p { color:var(--muted); font-size:15px; line-height:1.7; }
 .dialog-actions .primary { background:#167d70; color:#fff; font-size:16px; }
 .visually-hidden { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
 [hidden] { display:none!important; }
-@media(max-width:540px) { main { padding:24px 18px; } .boot-card { padding:22px; } .routes { grid-template-columns:1fr; } .route-content { padding:16px 12px; min-height:124px; flex-wrap:wrap; gap:10px; } .route-icon { width:38px; height:38px; border-radius:12px; } .route-copy { width:calc(100% - 48px); } .radio-mark { position:absolute; right:14px; top:15px; width:17px; height:17px; } .route-copy strong { font-size:18px; } .route-copy small { font-size:12px; } .tool { padding:20px; } }
+@media(max-width:540px) { main { padding:24px 18px; } .boot-card { padding:22px; } .routes { grid-template-columns:1fr; } .route-content { padding:12px; min-height:72px; gap:10px; } .route-icon { width:38px; height:38px; border-radius:12px; } .radio-mark { width:17px; height:17px; } .route-copy strong { font-size:18px; } .route-copy small { font-size:12px; } .tool { padding:20px; } }
 @media(prefers-reduced-motion:reduce) { *,*::before,*::after { transition:none!important; } }
 
 /* Full-page destinations: a rail on landscape tablets, a bar in portrait. */
@@ -94,6 +95,7 @@ body { padding-bottom:calc(86px + env(safe-area-inset-bottom)); }
 .section-heading { display:flex; justify-content:space-between; align-items:center; gap:15px; margin-bottom:20px; }
 .section-heading h2 { margin:0; }
 .quiet { min-height:44px; padding:0 16px; border-radius:18px; background:#f0f3f2; color:#486d63; font-size:14px; }
+.boot-actions .quiet { display:flex; align-items:center; justify-content:center; min-height:58px; border-radius:20px; font-size:17px; font-weight:600; }
 .partition-list { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
 .partition { padding:20px; border-radius:20px; background:#f3f4f6; min-width:0; }
 .partition h3 { margin:0 0 12px; font-size:16px; font-weight:500; overflow-wrap:anywhere; }

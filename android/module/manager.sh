@@ -12,9 +12,12 @@ state="$MODPATH/install-state.json"
 operation=${1:-status}
 target=${2:-}
 case "$operation" in
- switch|reinstall)
+ save|reboot) [ "$#" -eq 2 ] || exit 2 ;;
+esac
+case "$operation" in
+ save|reboot|reinstall)
   [ ! -d /data/adb/piano-sunuefi/storage/lock ] || {
-   echo '存储操作正在进行，请完成后再切换系统或重新安装引导。' >&2; exit 1;
+   echo '存储操作正在进行，请完成后再更改启动设置或重启。' >&2; exit 1;
   } ;;
 esac
 
@@ -74,6 +77,13 @@ piano_quick_status() {
 }
 
 case "$operation" in
+ reboot)
+  case "$target" in normal) set -- ;; recovery) set -- recovery ;; *) exit 2 ;; esac
+  [ ! -f /data/adb/piano-sunuefi/storage/android-expansion.json ] || {
+   echo '请在存储页重启，完成 Android 空间归还。' >&2; exit 2;
+  }
+  (sleep 1; /system/bin/reboot "$@") >/dev/null 2>&1 </dev/null &
+  echo '{"status":"rebooting"}' ;;
  storage-reboot)
   [ -f /data/adb/piano-sunuefi/storage/android-expansion.json ] || exit 2
   current=$("$request" status --device "$bootdev")
@@ -150,8 +160,11 @@ case "$operation" in
   # Missing installation metadata is reported as-is. Reinstall/adopt owns state
   # creation; checking boot must not silently change installation metadata.
   exec "$repack" status --boot-device "$bootdev" --active-slot "$slot" --policy "$policy" ;;
- switch)
+ save)
   case "$target" in android|uefi|linux|windows) ;; setup) echo "固件设置的一次性入口尚未启用。" >&2; exit 2 ;; *) exit 2 ;; esac
+  [ "$target" = android ] || [ ! -f /data/adb/piano-sunuefi/storage/android-expansion.json ] || {
+   echo '请在存储页完成 Android 空间归还后再切换系统。' >&2; exit 2;
+  }
   [ "$target" != linux ] || piano_installed_linux || {
    if [ "$?" -eq 1 ]; then
     echo '未找到已安装的 Linux 启动文件，请先完成 Linux 安装。' >&2
@@ -172,8 +185,7 @@ case "$operation" in
    --rom-fingerprint "$rom_fingerprint" --boot-fingerprint "$boot_fingerprint" \
    --policy "$policy" --installed-state "$state" --execute
   printf '%s\n' "$target" > "$MODPATH/.preferred-target.new"
-  mv "$MODPATH/.preferred-target.new" "$MODPATH/.preferred-target"
-  (sleep 1; /system/bin/reboot) >/dev/null 2>&1 </dev/null & ;;
+  mv "$MODPATH/.preferred-target.new" "$MODPATH/.preferred-target" ;;
  reinstall)
   mkdir -p "$MODPATH/.work"
   # Every attempt needs fresh exclusive-create outputs. OTA leaves the old

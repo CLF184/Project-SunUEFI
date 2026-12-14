@@ -1,8 +1,9 @@
 'use strict';
-const targets = new Set(['android', 'uefi', 'linux', 'setup', 'windows']);
+const bootTargets = ['android', 'uefi', 'linux', 'setup', 'windows'];
+const canSaveTarget = target => bootTargets.includes(target) && target !== 'setup';
 const strings = {
-  zh: {espImage:'启动镜像（ESP）',rootImage:'系统镜像（root）',updateImage:'本次更新',notSelected:'尚未选择',selectFile:'选择本地镜像',advanced:'高级操作',selecting:'正在读取所选镜像…',backendMissing:'请更新模块以安装存储组件。',alreadyCreated:'ESP 和 root 已创建。',createHint:'建立启动分区和系统分区，保留 Android 数据。',resizeHint:'调整 ext4 文件系统和分区边界。',noPartitions:'请先创建独立分区。',selectImages:'选择并勾选本次要更新的镜像。',tabBoot:'启动',tabStorage:'存储',tabMaintenance:'维护',storageTitle:'独立存储分区',refresh:'刷新',flashTitle:'安装或更新系统',imageLocation:'将 esp.img 和 root.ext4.img 放到设备存储中（建议「下载/SunUEFI」文件夹）。',flash:'安装所选镜像',partitionTitle:'分区管理',rootSize:'root 目标容量',create:'创建独立分区',resize:'调整 root 容量',delete:'删除并归还 Android 空间',continue:'继续',absent:'未创建',mounted:'使用中',unmounted:'未挂载',planning:'正在准备操作…',storageRunning:'正在处理，请勿重启或拔除电源…',storageDone:'操作完成。',storageFailed:'操作未完成。',flashWarning:'这会覆盖独立分区中的系统、数据和启动文件。Android 数据不会被清除。',flashEspWarning:'只更新启动文件，现有系统和数据保留。',flashRootWarning:'这会覆盖系统分区中的系统和数据，启动文件保留。Android 数据不会被清除。',deleteWarning:'删除独立分区中的系统和文件，并将空间归还 Android。重启后由早期维护扩大文件系统，Android 数据保留。',createWarning:'建立 ESP 启动分区和 root 系统分区；需要时先缩小 Android 数据分区。',resizeWarning:'调整 root 文件系统及分区容量。移动分区起点的操作暂不支持。',before:'当前容量',after:'目标容量',restartRequired:'请正常重启，完成 Android 空间扩容。',storageReboot:'重启完成空间归还',returned:'归还空间',spacePending:'分区范围已扩大，请重启完成 Android 空间归还。',assistant:'引导助手',current:'当前系统',reading:'读取中',choose:'选择启动系统',uefiDesc:'Linux 与启动菜单',windowsDesc:'AuxiliaryOS 独立系统',entry:'进入',remember:'以后开机沿用此选择；只选择不会立即生效。',restart:'保存并重启',tools:'引导维护',check:'检查引导',checkDesc:'检查安装状态和启动选择',reinstall:'重新安装引导',reinstallDesc:'HyperOS 更新后使用',details:'设备信息',installTitle:'重新安装引导？',installBody:'从当前 HyperOS 提取内核并重新打包引导镜像，保留启动选择。Android 数据不会被清除。',cancel:'取消',confirm:'重新安装',menu:'启动菜单',linux:'Linux',setup:'固件设置',ready:'引导已安装',healthy:'引导正常',needsCheck:'需要检查',needsInstall:'需要安装',unavailable:'状态不可用',checking:'正在检查引导…',saving:'正在保存选择，即将重启…',installing:'正在重新安装，请勿关闭此页面…',installed:'引导已更新，可以选择系统并重启。',unchanged:'引导正常，无需重新安装。',checked:'引导正常，可以切换系统。',slot:'当前槽位',savedRoute:'已保存的启动选择',version:'模块版本',yes:'已安装',timeout:'操作用时过长，请稍后重试。',manager:'请从 SukiSU／KernelSU 的模块页面打开。',failed:'操作未完成，请重试。',invalid:'无法读取引导状态。',unknown:'未知',noEntry:'没有可用的 UEFI 入口。',switchUnavailable:'请先检查或重新安装引导。',auxosTitle:'AuxOS 启动应用',auxosDesc:'选择设备存储里的 AuxiliaryOS img，转换成 ESP 上的 AuxOsBoot.efi。',auxosChoose:'选择 auxos.img 并安装',auxosInstalling:'正在转换并写入 ESP，请勿关闭页面…',auxosDone:'AuxOS EFI 已写入 ESP',auxosFailed:'AuxOS EFI 安装未完成'},
-  en: {espImage:'Boot image (ESP)',rootImage:'System image (root)',updateImage:'Update this image',notSelected:'Not selected',selectFile:'Choose file',advanced:'Advanced',selecting:'Reading the selected image…',backendMissing:'Update the module to install storage tools.',alreadyCreated:'ESP and root already exist.',createHint:'Create Linux ESP and root, keeping Android data.',resizeHint:'Resize the ext4 filesystem and partition.',noPartitions:'Create Linux partitions first.',selectImages:'Choose and check the images to update.',tabBoot:'Boot',tabStorage:'Storage',tabMaintenance:'Maintenance',storageTitle:'Independent storage',refresh:'Refresh',flashTitle:'Install or update a system',imageLocation:'Place esp.img and root.ext4.img in device storage (Downloads/SunUEFI is suggested).',flash:'Install selected images',partitionTitle:'Partitions',rootSize:'Target root size',create:'Create independent partitions',resize:'Resize root',delete:'Delete and return space to Android',continue:'Continue',absent:'Not created',mounted:'In use',unmounted:'Unmounted',planning:'Preparing operation…',storageRunning:'Working. Do not restart or disconnect power…',storageDone:'Operation completed.',storageFailed:'The operation did not finish.',flashWarning:'This replaces the system, its data, and the ESP boot files. Android data will not be erased.',flashEspWarning:'Update only the boot files. Keep the existing system and its data.',flashRootWarning:'This replaces the system and its data. Keep the boot files. Android data will not be erased.',deleteWarning:'Remove the independent system and its files, then return the space to Android. Early maintenance expands the filesystem after restart. Android data is kept.',createWarning:'Create Linux ESP and root partitions, shrinking Android storage first if necessary.',resizeWarning:'Resize the root filesystem and partition. Moving its start is not supported yet.',before:'Current size',after:'Target size',restartRequired:'Restart normally to finish expanding Android storage.',storageReboot:'Restart to finish',returned:'Returned space',spacePending:'Partition range expanded. Restart to finish returning space to Android.',assistant:'Boot assistant',current:'Current system',reading:'Loading',choose:'Choose a system',uefiDesc:'Linux and boot menu',windowsDesc:'Standalone AuxiliaryOS',entry:'Open',remember:'Future boots follow this choice. Selecting alone does not apply it.',restart:'Save and restart',tools:'Boot maintenance',check:'Check boot',checkDesc:'Check BOOT and the saved choice',reinstall:'Reinstall boot',reinstallDesc:'Use after a HyperOS update',details:'Device information',installTitle:'Reinstall boot?',installBody:'Extract the current HyperOS kernel and repack BOOT, keeping your boot choice. Android data will not be erased.',cancel:'Cancel',confirm:'Reinstall',menu:'Boot menu',linux:'Linux',setup:'Firmware settings',ready:'Boot installed',healthy:'Boot healthy',needsCheck:'Check required',needsInstall:'Install required',unavailable:'Status unavailable',checking:'Checking boot…',saving:'Saving your choice. Restarting…',installing:'Reinstalling. Keep this page open…',installed:'Boot updated. You can choose a system and restart.',unchanged:'Boot is healthy. No reinstall needed.',checked:'Boot is healthy. You can switch systems.',slot:'Active slot',savedRoute:'Saved boot choice',version:'Module version',yes:'Installed',timeout:'This is taking too long. Please try again shortly.',manager:'Open this page from SukiSU / KernelSU modules.',failed:'The operation did not finish. Please try again.',invalid:'Could not read boot status.',unknown:'Unknown',noEntry:'No UEFI entry is available.',switchUnavailable:'Check or reinstall boot first.',auxosTitle:'AuxOS boot application',auxosDesc:'Choose an AuxiliaryOS img from device storage and convert it to AuxOsBoot.efi on the ESP.',auxosChoose:'Choose auxos.img and install',auxosInstalling:'Converting and writing to the ESP. Keep this page open…',auxosDone:'AuxOS EFI written to the ESP',auxosFailed:'AuxOS EFI installation did not finish'}
+  zh: {espImage:'启动镜像（ESP）',rootImage:'系统镜像（root）',updateImage:'本次更新',notSelected:'尚未选择',selectFile:'选择本地镜像',advanced:'高级操作',selecting:'正在读取所选镜像…',backendMissing:'请更新模块以安装存储组件。',alreadyCreated:'ESP 和 root 已创建。',createHint:'建立启动分区和系统分区，保留 Android 数据。',resizeHint:'调整 ext4 文件系统和分区边界。',noPartitions:'请先创建独立分区。',selectImages:'选择并勾选本次要更新的镜像。',tabBoot:'启动',tabStorage:'存储',tabMaintenance:'维护',storageTitle:'独立存储分区',refresh:'刷新',flashTitle:'安装或更新系统',imageLocation:'将 esp.img 和 root.ext4.img 放到设备存储中（建议「下载/SunUEFI」文件夹）。',flash:'安装所选镜像',partitionTitle:'分区管理',rootSize:'root 目标容量',create:'创建独立分区',resize:'调整 root 容量',delete:'删除并归还 Android 空间',continue:'继续',absent:'未创建',mounted:'使用中',unmounted:'未挂载',planning:'正在准备操作…',storageRunning:'正在处理，请勿重启或拔除电源…',storageDone:'操作完成。',storageFailed:'操作未完成。',flashWarning:'这会覆盖独立分区中的系统、数据和启动文件。Android 数据不会被清除。',flashEspWarning:'只更新启动文件，现有系统和数据保留。',flashRootWarning:'这会覆盖系统分区中的系统和数据，启动文件保留。Android 数据不会被清除。',deleteWarning:'删除独立分区中的系统和文件，并将空间归还 Android。重启后由早期维护扩大文件系统，Android 数据保留。',createWarning:'建立 ESP 启动分区和 root 系统分区；需要时先缩小 Android 数据分区。',resizeWarning:'调整 root 文件系统及分区容量。移动分区起点的操作暂不支持。',before:'当前容量',after:'目标容量',restartRequired:'请正常重启，完成 Android 空间扩容。',storageReboot:'重启完成空间归还',returned:'归还空间',spacePending:'分区范围已扩大，请重启完成 Android 空间归还。',assistant:'引导助手',current:'当前系统',reading:'读取中',choose:'选择启动系统',uefiDesc:'Linux 与启动菜单',windowsDesc:'AuxiliaryOS 独立系统',recoveryDesc:'小米原厂恢复模式',entry:'进入',remember:'保存后，普通开机按所选路线启动。',recoveryHint:'仅本次重启进入原厂 Recovery。',saveFirst:'请先保存所选路线，再重启。',save:'保存',restart:'重启',tools:'引导维护',check:'检查引导',checkDesc:'检查安装状态和启动选择',reinstall:'重新安装引导',reinstallDesc:'HyperOS 更新后使用',details:'设备信息',installTitle:'重新安装引导？',installBody:'从当前 HyperOS 提取内核并重新打包引导镜像，保留启动选择。Android 数据不会被清除。',cancel:'取消',confirm:'重新安装',menu:'启动菜单',linux:'Linux',setup:'固件设置',ready:'引导已安装',healthy:'引导正常',needsCheck:'需要检查',needsInstall:'需要安装',unavailable:'状态不可用',checking:'正在检查引导…',saving:'正在保存选择…',saved:'启动路线已保存。',restarting:'正在重启…',restartingRecovery:'正在重启到 Recovery…',installing:'正在重新安装，请勿关闭此页面…',installed:'引导已更新，可以选择系统并重启。',unchanged:'引导正常，无需重新安装。',checked:'引导正常，可以切换系统。',slot:'当前槽位',savedRoute:'已保存的启动选择',version:'模块版本',yes:'已安装',timeout:'操作用时过长，请稍后重试。',manager:'请从 SukiSU／KernelSU 的模块页面打开。',failed:'操作未完成，请重试。',invalid:'无法读取引导状态。',unknown:'未知',noEntry:'没有可用的 UEFI 入口。',switchUnavailable:'请先检查或重新安装引导。',auxosTitle:'AuxOS 启动应用',auxosDesc:'选择设备存储里的 AuxiliaryOS img，转换成 ESP 上的 AuxOsBoot.efi。',auxosChoose:'选择 auxos.img 并安装',auxosInstalling:'正在转换并写入 ESP，请勿关闭页面…',auxosDone:'AuxOS EFI 已写入 ESP',auxosFailed:'AuxOS EFI 安装未完成'},
+  en: {espImage:'Boot image (ESP)',rootImage:'System image (root)',updateImage:'Update this image',notSelected:'Not selected',selectFile:'Choose file',advanced:'Advanced',selecting:'Reading the selected image…',backendMissing:'Update the module to install storage tools.',alreadyCreated:'ESP and root already exist.',createHint:'Create Linux ESP and root, keeping Android data.',resizeHint:'Resize the ext4 filesystem and partition.',noPartitions:'Create Linux partitions first.',selectImages:'Choose and check the images to update.',tabBoot:'Boot',tabStorage:'Storage',tabMaintenance:'Maintenance',storageTitle:'Independent storage',refresh:'Refresh',flashTitle:'Install or update a system',imageLocation:'Place esp.img and root.ext4.img in device storage (Downloads/SunUEFI is suggested).',flash:'Install selected images',partitionTitle:'Partitions',rootSize:'Target root size',create:'Create independent partitions',resize:'Resize root',delete:'Delete and return space to Android',continue:'Continue',absent:'Not created',mounted:'In use',unmounted:'Unmounted',planning:'Preparing operation…',storageRunning:'Working. Do not restart or disconnect power…',storageDone:'Operation completed.',storageFailed:'The operation did not finish.',flashWarning:'This replaces the system, its data, and the ESP boot files. Android data will not be erased.',flashEspWarning:'Update only the boot files. Keep the existing system and its data.',flashRootWarning:'This replaces the system and its data. Keep the boot files. Android data will not be erased.',deleteWarning:'Remove the independent system and its files, then return the space to Android. Early maintenance expands the filesystem after restart. Android data is kept.',createWarning:'Create Linux ESP and root partitions, shrinking Android storage first if necessary.',resizeWarning:'Resize the root filesystem and partition. Moving its start is not supported yet.',before:'Current size',after:'Target size',restartRequired:'Restart normally to finish expanding Android storage.',storageReboot:'Restart to finish',returned:'Returned space',spacePending:'Partition range expanded. Restart to finish returning space to Android.',assistant:'Boot assistant',current:'Current system',reading:'Loading',choose:'Choose a system',uefiDesc:'Linux and boot menu',windowsDesc:'Standalone AuxiliaryOS',recoveryDesc:'Factory recovery mode',entry:'Open',remember:'Normal boots use the saved selection.',recoveryHint:'Restart into factory Recovery for this boot only.',saveFirst:'Save the selected route before restarting.',save:'Save',restart:'Restart',tools:'Boot maintenance',check:'Check boot',checkDesc:'Check BOOT and the saved choice',reinstall:'Reinstall boot',reinstallDesc:'Use after a HyperOS update',details:'Device information',installTitle:'Reinstall boot?',installBody:'Extract the current HyperOS kernel and repack BOOT, keeping your boot choice. Android data will not be erased.',cancel:'Cancel',confirm:'Reinstall',menu:'Boot menu',linux:'Linux',setup:'Firmware settings',ready:'Boot installed',healthy:'Boot healthy',needsCheck:'Check required',needsInstall:'Install required',unavailable:'Status unavailable',checking:'Checking boot…',saving:'Saving your choice…',saved:'Boot selection saved.',restarting:'Restarting…',restartingRecovery:'Restarting into Recovery…',installing:'Reinstalling. Keep this page open…',installed:'Boot updated. You can choose a system and restart.',unchanged:'Boot is healthy. No reinstall needed.',checked:'Boot is healthy. You can switch systems.',slot:'Active slot',savedRoute:'Saved boot choice',version:'Module version',yes:'Installed',timeout:'This is taking too long. Please try again shortly.',manager:'Open this page from SukiSU / KernelSU modules.',failed:'The operation did not finish. Please try again.',invalid:'Could not read boot status.',unknown:'Unknown',noEntry:'No UEFI entry is available.',switchUnavailable:'Check or reinstall boot first.',auxosTitle:'AuxOS boot application',auxosDesc:'Choose an AuxiliaryOS img from device storage and convert it to AuxOsBoot.efi on the ESP.',auxosChoose:'Choose auxos.img and install',auxosInstalling:'Converting and writing to the ESP. Keep this page open…',auxosDone:'AuxOS EFI written to the ESP',auxosFailed:'AuxOS EFI installation did not finish'}
 };
 let language = /^en\b/i.test(typeof navigator === 'object' ? navigator.language : '') ? 'en' : 'zh';
 try { const saved = localStorage.getItem('sunuefi-language'); if (saved === 'zh' || saved === 'en') language = saved; } catch (_) {}
@@ -24,7 +25,8 @@ Object.assign(strings.en, {
 let counter = 0;
 function nativeAction(action, target, extra, bytes) {
   let valid = ['quick-status','status','reinstall','storage-status','storage-reboot'].includes(action) && !target && !extra;
-  if (action === 'switch') valid = targets.has(target) && !extra;
+  if (action === 'save') valid = canSaveTarget(target) && !extra && !bytes;
+  if (action === 'reboot') valid = ['normal','recovery'].includes(target) && !extra && !bytes;
   if (action === 'storage-select') valid = ['esp','root'].includes(target) && /^[0-9a-f]{2,2048}$/.test(extra || '') && /^[0-9]{1,13}$/.test(String(bytes || ''));
   if (action === 'storage-plan') valid = target === 'flash' ? ['esp','root','both'].includes(extra) : ['create','resize'].includes(target) ? ['32','64','128','256','512'].includes(String(extra)) : ['delete','delete-return'].includes(target) && !extra;
   if (action === 'storage-execute' || action === 'storage-job') valid = /^[a-zA-Z0-9_-]{1,80}$/.test(target || '') && !extra;
@@ -71,14 +73,20 @@ if (typeof document !== 'undefined') {
       t(bootloader && source ? 'installBothKeyPrompt' : 'installKeyPrompt')].filter(Boolean).join('\n\n');
   };
   const route = () => document.querySelector('input[name="route"]:checked').value;
+  const selectedTarget = () => route() === 'uefi' ? selectedEntry : route();
   const destinationName = id => t(id === 'uefi' ? 'menu' : id);
   function say(key, error) { messageKey = key; $('message').textContent = t(key); $('message').classList.toggle('error', !!error); }
   function errorMessage(error) { messageKey = ''; $('message').textContent = error.message || t('failed'); $('message').classList.add('error'); }
   function updateButtons() {
     document.body.classList.toggle('working',busy);
-    for (const id of ['restart','check','reinstall','storage-flash','storage-create','storage-resize','storage-delete','choose-esp','choose-root','choose-auxos','storage-reboot']) $(id).setAttribute('aria-busy',String(busy && activeAction === id));
+    for (const id of ['save','restart','check','reinstall','storage-flash','storage-create','storage-resize','storage-delete','choose-esp','choose-root','choose-auxos','storage-reboot']) $(id).setAttribute('aria-busy',String(busy && activeAction === id));
     const ready = status && status.wrapped && (status.owned === true || status.state_available === true) && status.owned !== false;
-    $('restart').disabled = busy || needsStorageReboot || !ready || (route() === 'uefi' && !entries.some(item => item.id === selectedEntry));
+    const target = selectedTarget(), recovery = target === 'recovery';
+    const changed = target !== bootTargets[status?.request_target ?? 0];
+    $('save').disabled = busy || !ready || !changed || !canSaveTarget(target) || (needsStorageReboot && target !== 'android');
+    $('restart').disabled = busy || needsStorageReboot || !status || (!recovery && changed);
+    $('route-options').disabled = busy;
+    $('remember').textContent = t(recovery ? 'recoveryHint' : ready && changed ? 'saveFirst' : 'remember');
     $('check').disabled = busy;
     $('reinstall').disabled = busy;
     $('entry-group').hidden = route() !== 'uefi';
@@ -96,7 +104,10 @@ if (typeof document !== 'undefined') {
       $('update-' + kind).disabled = busy || !!storagePlan || !imageAvailable(kind);
     }
     if (storage && storage.layout === 'existing') $('storage-create').disabled = true;
-    document.querySelectorAll('.entry').forEach(button => { button.setAttribute('aria-pressed', String(button.dataset.entry === selectedEntry)); });
+    document.querySelectorAll('.entry').forEach(button => {
+      button.disabled = busy;
+      button.setAttribute('aria-pressed', String(button.dataset.entry === selectedEntry));
+    });
   }
   function renderDetails() {
     $('details').replaceChildren();
@@ -134,7 +145,8 @@ if (typeof document !== 'undefined') {
     document.querySelectorAll('[data-i18n]').forEach(element => { element.textContent = t(element.dataset.i18n); });
     $('language').textContent = language === 'en' ? '中文' : 'EN';
     $('language').setAttribute('aria-label', language === 'en' ? '切换为中文' : 'Switch to English');
-    if (status) { renderEntries(); renderHealth(); renderDetails(); updateButtons(); }
+    if (status) { renderEntries(); renderHealth(); renderDetails(); }
+    updateButtons();
     if (messageKey) say(messageKey, $('message').classList.contains('error'));
     if (storage) renderStorage();
     $('page-title').textContent = t(activeTab === 'boot' ? 'tabBoot' : activeTab === 'storage' ? 'tabStorage' : 'tabMaintenance');
@@ -289,7 +301,7 @@ if (typeof document !== 'undefined') {
     } catch (error) { busy = false; activeJob = null; errorMessage(error); updateButtons(); }
   }
   $('storage-reboot').addEventListener('click', async () => {
-    if (busy) return; busy = true; activeAction = 'storage-reboot'; say('saving'); updateButtons();
+    if (busy) return; busy = true; activeAction = 'storage-reboot'; say('restarting'); updateButtons();
     try { await nativeAction('storage-reboot'); } catch (error) { busy = false; errorMessage(error); updateButtons(); }
   });
   $('storage-confirm').addEventListener('click', async () => {
@@ -302,10 +314,27 @@ if (typeof document !== 'undefined') {
   $('language').addEventListener('click', () => { language = language === 'en' ? 'zh' : 'en'; try { localStorage.setItem('sunuefi-language',language); } catch (_) {} translate(); });
   document.querySelectorAll('input[name="route"]').forEach(input => input.addEventListener('change', () => { selectionChanged = true; updateButtons(); }));
   $('check').addEventListener('click', () => refresh(true));
+  $('save').addEventListener('click', async () => {
+    if ($('save').disabled) return;
+    const target = selectedTarget();
+    busy = true; activeAction = 'save'; updateButtons(); say('saving');
+    try {
+      const result = await nativeAction('save',target);
+      if (result.target !== bootTargets.indexOf(target) || result.stored !== true) throw new Error(t('invalid'));
+      selectionChanged = false;
+      show({request_target:result.target,request_sequence:result.sequence},false);
+      say('saved');
+    } catch (error) { errorMessage(error); }
+    finally { busy = false; updateButtons(); }
+  });
   $('restart').addEventListener('click', async () => {
-    if (busy) return; const target = route() === 'android' ? 'android' : route() === 'windows' ? 'windows' : selectedEntry;
-    busy = true; activeAction = 'restart'; updateButtons(); say('saving');
-    try { await nativeAction('switch',target); }
+    if ($('restart').disabled) return;
+    const recovery = route() === 'recovery';
+    busy = true; activeAction = 'restart'; updateButtons(); say(recovery ? 'restartingRecovery' : 'restarting');
+    try {
+      const result = await nativeAction('reboot',recovery ? 'recovery' : 'normal');
+      if (result.status !== 'rebooting') throw new Error(t('invalid'));
+    }
     catch (error) { busy = false; updateButtons(); errorMessage(error); }
   });
   $('reinstall').addEventListener('click', async () => {

@@ -26,14 +26,18 @@
   <div class="status-line"><span class="status-dot" aria-hidden="true"></span><span data-i18n="current">当前系统</span><strong>Android</strong><span id="health" class="health" data-i18n="reading">读取中</span></div>
   <section class="boot-card" aria-labelledby="choose-title">
     <h2 id="choose-title" data-i18n="choose">选择启动系统</h2>
-    <fieldset class="routes"><legend class="visually-hidden" data-i18n="choose">选择启动系统</legend>
+    <fieldset id="route-options" class="routes"><legend class="visually-hidden" data-i18n="choose">选择启动系统</legend>
       <label class="route"><input type="radio" name="route" value="android" checked><span class="route-content"><span class="route-icon android-icon" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M8 13h16v10H8zM10 11a6 6 0 0 1 12 0M10 4l-2-3m14 3 2-3M5 14v8m22-8v8M12 23v5m8-5v5"/><path class="eyes" d="M12 9h.1M20 9h.1"/></svg></span><span class="route-copy"><strong>Android</strong><small>HyperOS</small></span><span class="radio-mark" aria-hidden="true"></span></span></label>
       <label class="route"><input type="radio" name="route" value="uefi"><span class="route-content"><span class="route-icon uefi-icon" aria-hidden="true"><svg viewBox="0 0 32 32"><rect x="4" y="5" width="24" height="17" rx="3"/><path d="M12 27h8m-4-5v5m-8-17 4 3-4 3m8 0h7"/></svg></span><span class="route-copy"><strong>UEFI</strong><small data-i18n="uefiDesc">Linux 与启动菜单</small></span><span class="radio-mark" aria-hidden="true"></span></span></label>
       <label class="route"><input type="radio" name="route" value="windows"><span class="route-content"><span class="route-icon windows-icon" aria-hidden="true"><svg viewBox="0 0 32 32"><rect x="5" y="6" width="10" height="9" rx="1"/><rect x="17" y="6" width="10" height="9" rx="1"/><rect x="5" y="17" width="10" height="9" rx="1"/><rect x="17" y="17" width="10" height="9" rx="1"/></svg></span><span class="route-copy"><strong>Windows</strong><small data-i18n="windowsDesc">AuxiliaryOS 独立系统</small></span><span class="radio-mark" aria-hidden="true"></span></span></label>
+      <label class="route"><input type="radio" name="route" value="recovery"><span class="route-content"><span class="route-icon" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M6 14V7m0 7h7m-7 0a10 10 0 1 1 3 10"/><path d="M16 12v5l3 2"/></svg></span><span class="route-copy"><strong>Recovery</strong><small data-i18n="recoveryDesc">小米原厂恢复模式</small></span><span class="radio-mark" aria-hidden="true"></span></span></label>
     </fieldset>
     <fieldset id="entry-group" class="entry-group" hidden><legend data-i18n="entry">进入</legend><div id="entries" class="entries"></div></fieldset>
-    <p id="remember" class="hint" data-i18n="remember">以后开机沿用此选择；只选择不会立即生效。</p>
-    <button id="restart" class="primary" disabled><span data-i18n="restart">保存并重启</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg></button>
+    <p id="remember" class="hint" data-i18n="remember">保存后，普通开机按所选路线启动。</p>
+    <div class="boot-actions">
+      <button id="save" class="quiet" data-i18n="save" disabled>保存</button>
+      <button id="restart" class="primary" disabled><span data-i18n="restart">重启</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg></button>
+    </div>
   </section>
   </div>
   <div id="panel-storage" role="tabpanel" aria-labelledby="tab-storage" hidden>

@@ -330,7 +330,7 @@ class AndroidModuleTests(unittest.TestCase):
         body = """const assert=require('node:assert/strict'), m=require(process.argv[1]);
           async function main() {
             global.window={};
-            await assert.rejects(m.nativeAction('switch','linux'));
+            await assert.rejects(m.nativeAction('save','linux'),/SukiSU/);
             let calls=0;
             window.ksu={exec(command,options,callback) {
               calls++;
@@ -340,12 +340,25 @@ class AndroidModuleTests(unittest.TestCase):
               assert.equal(window[callback],undefined);
             }};
             assert.deepEqual(await m.nativeAction('quick-status'),{wrapped:true,bootloader_confirm_required:true});
-            for (const args of [['switch','uefi;bad'], ['storage-execute','bad;id'],
+            for (const args of [['save','uefi;bad'], ['save','recovery'], ['reboot','recovery;bad'],
+                ['reboot','normal','recovery'], ['reboot','windows'], ['storage-execute','bad;id'],
                 ['storage-plan','create','$(id)'], ['storage-select','esp','3b6964','-1'],
                 ['storage-plan','flash'], ['storage-plan','flash','none'],
                 ['storage-plan','flash','esp;id'], ['storage-plan','flash','32'],
                 ['confirm-bootloader']]) await assert.rejects(m.nativeAction(...args));
             assert.equal(calls,1);
+            const bootCommands=[];
+            window.ksu.exec=(command,_options,callback)=>{
+              bootCommands.push(command);
+              const result=command.endsWith('save windows')
+                ? {stored:true,target:4,sequence:7} : {status:'rebooting'};
+              window[callback](0,JSON.stringify(result),'');
+            };
+            assert.deepEqual(await m.nativeAction('save','windows'),{stored:true,target:4,sequence:7});
+            assert.deepEqual(await m.nativeAction('reboot','normal'),{status:'rebooting'});
+            assert.deepEqual(await m.nativeAction('reboot','recovery'),{status:'rebooting'});
+            assert.deepEqual(bootCommands,['save windows','reboot normal','reboot recovery'].map(args=>
+              '/system/bin/sh /data/adb/modules/piano_sunuefi/action.sh '+args));
             const planned=[];
             window.ksu.exec=(command,_options,callback)=>{
               planned.push(command);
