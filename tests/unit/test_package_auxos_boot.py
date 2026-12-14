@@ -86,10 +86,23 @@ class AuxiliaryOsPackagingTests(unittest.TestCase):
         self.assertEqual(payload[104:136], hashlib.sha256(kernel).digest())
         self.assertEqual(payload[168:200], hashlib.sha256(ramdisk).digest())
         self.assertEqual(payload[200:232], hashlib.sha256(dtb).digest())
-        self.assertEqual(payload[264:].split(b"\0", 1)[0], b"console=ttyMSM0")
+        self.assertEqual(payload[264:].split(b"\0", 1)[0], b"console=ttyMSM0 panic=0 reboot_timeout=0")
         self.assertEqual(payload[AUX_HEADER:AUX_HEADER + len(kernel)], kernel)
         self.assertEqual(payload[ramdisk_offset:ramdisk_offset + len(ramdisk)], ramdisk)
         self.assertEqual(payload[dtb_offset:dtb_offset + len(dtb)], dtb)
+
+    def test_payload_replaces_reboot_settings_from_both_cmdline_fields(self):
+        source, _, _, _ = image()
+        source = bytearray(source)
+        cmdline = b"console=ttyMSM0\tpanic=10 panic_reboot_reason=bootloader reboot_timeout=300"
+        extra = (b'reboot_timeout_reason=bootloader panic=-1 panic_on_warn=1 '
+                 b'label="USB  panic=3 mode" usb_gadget_functions=adb')
+        source[64:64 + len(cmdline)] = cmdline
+        source[608:608 + len(extra)] = extra
+        payload, _ = self.convert(source)
+        self.assertEqual(payload[264:].split(b"\0", 1)[0],
+                         b'console=ttyMSM0 panic_on_warn=1 label="USB  panic=3 mode" '
+                         b'usb_gadget_functions=adb panic=0 reboot_timeout=0')
 
     def test_append_payload_keeps_section_mapped(self):
         source, _, _, _ = image()

@@ -5,6 +5,7 @@
  * tools/build_auxos_efi.py.
  */
 #define _GNU_SOURCE
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
@@ -214,6 +215,36 @@ static struct blob append_payload(const struct blob *template_blob, const struct
   return result;
 }
 
+static void copy_cmdline(unsigned char *output, size_t capacity, const unsigned char *data) {
+  const char *cmdline = (const char *)data + 64;
+  const char *extra = (const char *)data + 608;
+  char combined[512 + 1 + 1024 + 1];
+  snprintf(combined, sizeof(combined), "%.512s %.1024s", cmdline, extra);
+
+  static const char disabled[] = "panic=0 reboot_timeout=0";
+  size_t used = 0;
+  const char *at = combined;
+  while (*at) {
+    while (isspace((unsigned char)*at)) ++at;
+    const char *start = at;
+    int quoted = 0;
+    while (*at && (quoted || !isspace((unsigned char)*at))) {
+      if (*at == '"') quoted = !quoted;
+      ++at;
+    }
+    size_t length = (size_t)(at - start);
+    if (!length || !strncmp(start, "panic=", 6) || !strncmp(start, "reboot_timeout=", 15) ||
+        !strncmp(start, "panic_reboot_reason=", 20) || !strncmp(start, "reboot_timeout_reason=", 22)) continue;
+    require(used + (used != 0) + length + 1 + sizeof(disabled) <= capacity, "command line is too long");
+    if (used) output[used++] = ' ';
+    memcpy(output + used, start, length);
+    used += length;
+  }
+  // AuxOS processes options in order, including those after a quoted space.
+  if (used) output[used++] = ' ';
+  memcpy(output + used, disabled, sizeof(disabled));
+}
+
 static struct blob make_payload(const struct blob *image) {
   const unsigned char *data = image->data;
   require(image->size >= 2048 && !memcmp(data, "ANDROID!", 8), "source is not an Android boot image");
@@ -268,14 +299,7 @@ static struct blob make_payload(const struct blob *image) {
   sha256(hash, ramdisk, ramdisk_size); memcpy(payload + 168, hash, 32);
   sha256(hash, dtb, dtb_size); memcpy(payload + 200, hash, 32);
   sha256(hash, data, image->size); memcpy(payload + 232, hash, 32);
-  size_t cmdline_length = strnlen((const char *)data + 64, 512);
-  size_t extra_length = strnlen((const char *)data + 608, 1024);
-  size_t combined = cmdline_length + (cmdline_length && extra_length ? 1 : 0) + extra_length;
-  require(combined < 1536, "command line is too long");
-  memcpy(payload + 264, data + 64, cmdline_length);
-  size_t at = 264 + cmdline_length;
-  if (cmdline_length && extra_length) payload[at++] = ' ';
-  memcpy(payload + at, data + 608, extra_length);
+  copy_cmdline(payload + 264, 1536, data);
   memcpy(payload + AUX_HEADER, kernel.data, kernel.size);
   memcpy(payload + ramdisk_offset, ramdisk, ramdisk_size);
   memcpy(payload + dtb_offset, dtb, dtb_size);

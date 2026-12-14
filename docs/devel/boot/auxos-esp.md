@@ -16,6 +16,8 @@
 4. 把载荷追加到 `AuxOsBootTemplate.efi` 的可加载 PE 节，更新节表和 `SizeOfImage`；
 5. 输出单个 `AuxOsBoot.efi`。
 
+生成 EFI 时，设备端和 PC 端都从 cmdline 中移除原有的自动重启设置及其原因，写入 `panic=0 reboot_timeout=0`。这会关闭 AuxOS 内核 panic 后和开机超时后的自动重启。已生成的 EFI 需要重新导入镜像或在 PC 上重新转换。
+
 PC 端需要先用 `./build.sh uefi` 生成模板：
 
 ```sh

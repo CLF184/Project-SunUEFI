@@ -2,6 +2,7 @@
 """Convert an AuxiliaryOS Android boot v0 image to the SUNUEFI-AUXv2 payload."""
 
 import hashlib
+import re
 import struct
 import zlib
 from pathlib import Path
@@ -103,7 +104,11 @@ def compact(source):
     header[232:264] = hashlib.sha256(data).digest()
     cmdline = data[64:576].split(b"\0", 1)[0]
     extra_cmdline = data[608:1632].split(b"\0", 1)[0]
-    combined_cmdline = cmdline + (b" " if cmdline and extra_cmdline else b"") + extra_cmdline
+    reboot_options = (b"panic=", b"reboot_timeout=", b"panic_reboot_reason=", b"reboot_timeout_reason=")
+    tokens = re.findall(rb'(?:[^\s"]|"[^"]*(?:"|$))+', cmdline + b" " + extra_cmdline)
+    options = (token for token in tokens if not token.startswith(reboot_options))
+    # AuxOS processes options in order, including those after a quoted space.
+    combined_cmdline = b" ".join((*options, b"panic=0", b"reboot_timeout=0"))
     if len(combined_cmdline) >= 1536:
         raise ValueError("AuxiliaryOS command line exceeds payload header")
     header[264:264 + len(combined_cmdline)] = combined_cmdline
