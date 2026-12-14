@@ -35,11 +35,6 @@ DTB 和 initrd 直接交回原厂 GKI。保存的普通开机路线继续有效�
 `bootmonitor.bootmode=recovery` 标记。选择器在显示菜单前处理这个标记，
 优先进入原厂 GKI，保留原厂的 Recovery 启动参数。
 
-普通开机时，也可以在合体 BOOT 选择页选中 `RECOVERY` 并用电源键确认。
-这个选项通过 BootShim 交接记录传给 UEFI 核心。核心复用固件重启流程，
-释放设备资源后写入原厂 Recovery 重启理由并重启。原厂 ABL 随后准备
-Recovery 的 DTB 和 initrd。这个选择只对本次启动有效。
-
 前置选择器支持合体镜像自有区域中的请求页。两份 4 KiB 页位于原厂 GKI 工作区之后、selector 之前；每份含 64 字节记录：magic、版本、序号、目标、CRC32、当前 APP 标识和保留字节。最高有效序号决定目标；同序号冲突、旧载荷标识、两份均损坏时保留原厂路径。默认两份都是“无请求”。
 
 主机／QEMU 诊断仍接受 `/chosen/bootargs` 中、准确的 `sunuefi.boot=uefi`；

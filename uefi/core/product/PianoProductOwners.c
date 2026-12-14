@@ -194,8 +194,8 @@ EFI_STATUS PianoProductOwnersRequestUiAction(PIANO_PRODUCT_OWNERS *Owners,PIANO_
      Usb.Phase!=PianoUsbServiceListening || Usb.Action!=PianoUsbServiceActionNone || Owners->Report.ServicesLost)
     return Retain(Owners,S==EFI_SUCCESS?EFI_COMPROMISED_DATA:S);
   }
-  // The boot policy latched the request from the runtime UI or the confirmed
-  // early picker. Only its trusted report grants UI origin.
+  // The UI request was already latched by actual Runtime RequestAction. Only
+  // this trusted report grants UI origin; no host status or caller bool can.
   Owners->Report.Origin=PianoProductRequestUi;Owners->Report.RequestedAction=Action;
   Owners->Report.ResetTarget=Policy->RequestedResetTarget;
   if(Owners->Report.ResetTarget>PIANO_PRODUCT_RESET_EDL ||

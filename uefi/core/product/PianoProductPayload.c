@@ -73,8 +73,7 @@ STATIC EFI_STATUS Embedded(PIANO_PRODUCT_PAYLOAD_VIEW *View,UINT64 *Start,UINT64
   // The handoff record only selects a candidate. It cannot extend the fixed
   // memory map or authorize arbitrary EFI code: the compiled app pin wins.
   if((Record.Version!=1 && Record.Version!=2) || Record.HeaderBytes!=sizeof(Record) ||
-     (Record.Version==1 ? Record.BootTarget!=0 :
-       Record.BootTarget<1 || Record.BootTarget>PIANO_PRODUCT_STARTUP_RECOVERY) ||
+     (Record.Version==1 ? Record.BootTarget!=0 : Record.BootTarget<1 || Record.BootTarget>4) ||
      !Known(Record.ImageBase,Record.ImageBytes,FALSE) || Record.AppStart<Record.ImageBase ||
      Record.AppSpan>Record.ImageBytes || Record.AppStart-Record.ImageBase>Record.ImageBytes-Record.AppSpan ||
      !Known(Record.AppStart,Record.AppSpan,FALSE))return EFI_SECURITY_VIOLATION;

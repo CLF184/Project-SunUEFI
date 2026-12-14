@@ -94,16 +94,6 @@ VOID PianoEarlyDrawSplash(CONST VOID *Fdt) {
   FlushFrame();
 }
 
-STATIC CONST struct {
-  unsigned Target;
-  CHAR8 Label[9];
-} mChoices[]={
-  {PIANO_SELECT_NORMAL,"ANDROID"},
-  {PIANO_SELECT_RECOVERY,"UEFI"},
-  {PIANO_SELECT_WINDOWS,"WINDOWS"},
-  {PIANO_SELECT_STOCK_RECOVERY,"RECOVERY"}
-};
-
 // Exported for a host-rendered preview of the exact framebuffer drawing code.
 VOID PianoEarlyDrawChoice(unsigned Target,unsigned Seconds,int HaveKeys,int Initial) {
   if(Initial) {
@@ -111,13 +101,17 @@ VOID PianoEarlyDrawChoice(unsigned Target,unsigned Seconds,int HaveKeys,int Init
     Rect(0,1010,FRAME_WIDTH,FRAME_HEIGHT-1010,0xFFFFFF);
     Text("SELECT STARTUP",700,1050,9,0x565B63);
   }
-  for(unsigned I=0;I<ARRAY_SIZE(mChoices);++I) {
-    int Selected=Target==mChoices[I].Target;
-    UINT32 Y=1150+I*130;
-    Rect(700,Y,1800,120,Selected?0x4273E2:0xE7EAF0);
-    Rect(704,Y+4,1792,112,Selected?0xEEF4FF:0xF8F9FB);
-    Text(mChoices[I].Label,810,Y+22,11,Selected?0x2254B5:0x383D46);
-    if(Selected)Text("SELECTED",1950,Y+32,8,0x4273E2);
+  for(unsigned I=0;I<3;++I) {
+    int Selected=(I==0 && Target==PIANO_SELECT_NORMAL) ||
+                 (I==1 && Target==PIANO_SELECT_RECOVERY) ||
+                 (I==2 && Target==PIANO_SELECT_WINDOWS);
+    UINT32 Y=1150+I*180;
+    Rect(700,Y,1800,150,Selected?0x4273E2:0xE7EAF0);
+    Rect(704,Y+4,1792,142,Selected?0xEEF4FF:0xF8F9FB);
+    if(I==0)Text("ANDROID",810,Y+45,11,Selected?0x2254B5:0x383D46);
+    else if(I==1)Text("UEFI",810,Y+45,11,Selected?0x2254B5:0x383D46);
+    else Text("WINDOWS",810,Y+45,11,Selected?0x2254B5:0x383D46);
+    if(Selected)Text("SELECTED",1950,Y+56,8,0x4273E2);
   }
   Rect(690,1690,1900,130,0xFFFFFF);
   if(Seconds) {
@@ -143,7 +137,7 @@ unsigned PianoEarlyChoose(CONST VOID *Fdt,unsigned DefaultTarget) {
   if(HaveKeys && !PianoEarlyKeysSample(&Keys,&Stable))HaveKeys=0;
   Candidate=Stable;
   // 2/3 are persistent Linux/setup requests. Keep them as the returned target
-  // so the firmware still starts them directly; the picker shows
+  // so the firmware still starts them directly; the three-item picker shows
   // UEFI as selected and only a fresh key press overrides the saved request.
   if(DefaultTarget!=PIANO_SELECT_NORMAL && DefaultTarget!=PIANO_SELECT_RECOVERY &&
      DefaultTarget!=PIANO_SELECT_WINDOWS && DefaultTarget!=PIANO_BOOT_REQUEST_LINUX &&
@@ -151,8 +145,6 @@ unsigned PianoEarlyChoose(CONST VOID *Fdt,unsigned DefaultTarget) {
   unsigned Result=DefaultTarget;
   unsigned Selected=DefaultTarget==PIANO_BOOT_REQUEST_LINUX||DefaultTarget==PIANO_BOOT_REQUEST_SETUP?
     PIANO_SELECT_RECOVERY:DefaultTarget;
-  unsigned Option=0;
-  while(mChoices[Option].Target!=Selected)++Option;
   unsigned Seconds=3,Samples=0;
   PianoEarlyDrawChoice(Selected,Seconds,HaveKeys,1);
   // Count the full three seconds after the first frame has reached memory.
@@ -182,10 +174,17 @@ unsigned PianoEarlyChoose(CONST VOID *Fdt,unsigned DefaultTarget) {
       if(!(Now&PIANO_EARLY_KEY_POWER) &&
          (Now&(PIANO_EARLY_KEY_UP|PIANO_EARLY_KEY_DOWN))!=
              (PIANO_EARLY_KEY_UP|PIANO_EARLY_KEY_DOWN)) {
+        if(Pressed&PIANO_EARLY_KEY_UP) {
+          if(Selected==PIANO_SELECT_NORMAL)Selected=PIANO_SELECT_WINDOWS;
+          else if(Selected==PIANO_SELECT_WINDOWS)Selected=PIANO_SELECT_RECOVERY;
+          else Selected=PIANO_SELECT_NORMAL;
+        }
+        if(Pressed&PIANO_EARLY_KEY_DOWN) {
+          if(Selected==PIANO_SELECT_NORMAL)Selected=PIANO_SELECT_RECOVERY;
+          else if(Selected==PIANO_SELECT_RECOVERY)Selected=PIANO_SELECT_WINDOWS;
+          else Selected=PIANO_SELECT_NORMAL;
+        }
         if(Pressed&(PIANO_EARLY_KEY_UP|PIANO_EARLY_KEY_DOWN)) {
-          unsigned Step=Pressed&PIANO_EARLY_KEY_UP?ARRAY_SIZE(mChoices)-1:1;
-          Option=(Option+Step)%ARRAY_SIZE(mChoices);
-          Selected=mChoices[Option].Target;
           Result=Selected;
           Deadline=0;
           PianoEarlyDrawChoice(Selected,0,HaveKeys,0);
@@ -202,7 +201,6 @@ unsigned PianoEarlyChoose(CONST VOID *Fdt,unsigned DefaultTarget) {
   // on Android; the original GKI sees the exact ABL register/DTB/initrd tuple.
   Rect(690,1690,1900,130,0xFFFFFF);
   Text(Result==PIANO_SELECT_NORMAL?"STARTING ANDROID":
-       Result==PIANO_SELECT_STOCK_RECOVERY?"REBOOTING TO RECOVERY":
        Result==PIANO_SELECT_WINDOWS?"STARTING WINDOWS":"STARTING UEFI",
        700,1710,8,0x656B75);
   FlushFrame();return Result;

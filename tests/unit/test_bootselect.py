@@ -137,10 +137,6 @@ class BootSelectTests(unittest.TestCase):
             self.assertEqual(self.lib.PianoBootSelectEntry(ctypes.byref(m), tree, base, 0x4000), 3)
             ctypes.memmove(base+0x3000, page(1, 2), 64)
             self.assertEqual(self.lib.PianoBootSelectEntry(ctypes.byref(m), tree, base, 0x4000), 2)
-            # Recovery is a picker-only choice, even in a valid NEXT record.
-            ctypes.memmove(base+0x2000, page(2, 5), 64)
-            self.assertEqual(self.lib.PianoBootSelectEntry(ctypes.byref(m), tree, base, 0x4000), 2)
-            ctypes.memmove(base+0x2000, page(0, 0), 64)
             # Stock Recovery wins over that same valid NEXT2, without changing it.
             saved = ctypes.string_at(base+0x2000, 0x2000)
             data = dtb(b'bootmonitor.bootmode=recovery sunuefi.boot=uefi\0')
@@ -291,7 +287,7 @@ class BootSelectTests(unittest.TestCase):
         frontend[values['bootselect_metadata']:values['bootselect_metadata'] + 128] = bytes(m)
         frontend.extend(b'\0' * (span - len(frontend)))
         blob = out / 'frontend.bin'
-        for mode in ('normal', 'recovery', 'menu-recovery', 'stock-recovery', 'charging', 'normal-nop', 'recovery-nop'):
+        for mode in ('normal', 'recovery', 'stock-recovery', 'charging', 'normal-nop', 'recovery-nop'):
             scenario_frontend = bytearray(frontend)
             if mode.endswith('-nop'):
                 struct.pack_into('<I', scenario_frontend, values['bootselect_metadata'] + 40, 0xD503201F)
@@ -303,10 +299,6 @@ class BootSelectTests(unittest.TestCase):
                 self.assertEqual(chooser % 4, 0)
                 self.assertLessEqual(chooser + 4, len(binary))
                 struct.pack_into('<I', scenario_frontend, chooser, 0xd4200000)  # BRK #0
-            elif mode == 'menu-recovery':
-                # Supply the result of confirming Recovery in the early picker.
-                struct.pack_into('<II', scenario_frontend, values['PianoEarlyChoose'],
-                                 0x528000a0, 0xd65f03c0)  # MOV W0, #5; RET
             blob.write_bytes(scenario_frontend)
 
             # FDT guarantees 4-byte property alignment, not 8-byte alignment.
@@ -325,7 +317,6 @@ class BootSelectTests(unittest.TestCase):
             tree = out / 'tree.bin'; tree.write_bytes(data)
             source = out / 'harness.S'
             harness = HARNESS.replace('@FRONT@', blob.as_posix()).replace('@DTB@', tree.as_posix())
-            harness = harness.replace('@TARGET@', '5' if mode == 'menu-recovery' else '1')
             if mode.endswith('-nop'):
                 harness = harness.replace('0xfa405a4d', '0xD503201F')
             source.write_text(harness)
@@ -338,7 +329,7 @@ class BootSelectTests(unittest.TestCase):
                                      '-nodefaults', '-serial', 'none', '-monitor', 'none',
                                      '-semihosting-config', 'enable=on,target=native', '-kernel', elf], capture_output=True, text=True, timeout=15)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            expected = 'recovery' if mode.startswith('recovery') or mode == 'menu-recovery' else 'normal'
+            expected = 'recovery' if mode.startswith('recovery') else 'normal'
             self.assertIn('PASS ' + expected, result.stdout + result.stderr)
 
 
@@ -445,7 +436,7 @@ rec_marker:
   cmp x8,x10
   b.ne fail
   ldr x8,[x9,#56]
-  cmp x8,#@TARGET@
+  cmp x8,#1
   b.ne fail
   adr x1,rec_message
 passed:

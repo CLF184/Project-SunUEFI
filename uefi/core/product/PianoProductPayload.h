@@ -13,9 +13,7 @@ typedef struct {
 EFI_STATUS PianoProductAcquireSimpleInit(PIANO_PRODUCT_PAYLOAD_VIEW *View,CONST VOID **Fdt OPTIONAL);
 EFI_STATUS PianoProductValidateSimpleInit(CONST PIANO_PRODUCT_PAYLOAD_VIEW *View);
 EFI_STATUS PianoProductReleaseSimpleInit(CONST PIANO_PRODUCT_PAYLOAD_VIEW *View);
-// Transient BootShim target, matching PIANO_SELECT_STOCK_RECOVERY in BootSelect.h.
-#define PIANO_PRODUCT_STARTUP_RECOVERY 5U
-// Cached from a successfully validated payload and retained after the loan.
-// 0 Android/default, 1 menu, 2 Linux Stable, 3 Setup, 4 AuxiliaryOS/Windows,
-// 5 reboot to stock Recovery.
+// Cached only from a successfully validated payload; 0 Android/default,
+// 1 menu, 2 Linux Stable, 3 Setup, 4 AuxiliaryOS/Windows. Remains available
+// after the startup loan.
 UINT32 PianoProductPayloadBootTarget(VOID);

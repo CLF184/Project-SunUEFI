@@ -370,7 +370,7 @@ EFI_STATUS PianoUsbControllerServiceGetStatus(PIANO_DWC3_SERVICE_STATUS *S){
 }
 EFI_STATUS PianoUsbControllerServiceStop(EFI_STATUS Reason,PIANO_USB_SERVICE_RETIRE_REPORT *Report){(void)Reason;(void)Report;++stops;assert(!"UI return must not stop shared USB");return EFI_DEVICE_ERROR;}
 int main(int argc,char **argv){
-  assert(argc==2);scenario=(UINT32)strtoul(argv[1],NULL,10);assert(scenario<=168);
+  assert(argc==2);scenario=(UINT32)strtoul(argv[1],NULL,10);assert(scenario<=167);
   gST=&system_table;if(scenario==151)gST->ConsoleInHandle=(VOID *)201;
   gBS=mmap(NULL,4096,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);assert(gBS!=MAP_FAILED);
   *gBS=(EFI_BOOT_SERVICES){.RaiseTPL=raise,.RestoreTPL=restore,.CreateEventEx=create_ex,.CreateEvent=create,.CloseEvent=close_event,
@@ -386,17 +386,6 @@ int main(int argc,char **argv){
   if(scenario==13){assert(S==EFI_COMPROMISED_DATA && PianoBootPolicyReport()->Retained);goto Done;}
   if(scenario>=23 && scenario<=25){assert(S==EFI_COMPROMISED_DATA && PianoBootPolicyReport()->Retained && !starts);goto Done;}
   assert(S==EFI_SUCCESS && runtime && key_reg==1);
-  if(scenario==168){
-    assert(runtime->RequestAction(runtime,PIANO_PRODUCT_ACTION_REQUEST_RECOVERY)==EFI_ACCESS_DENIED);
-    assert(PianoBootPolicySetStartupTarget(PIANO_PRODUCT_STARTUP_RECOVERY)==EFI_SUCCESS);
-    assert(PianoBootPolicyStartupWindow(1000)==EFI_SUCCESS);
-    assert(PianoBootPolicyStartupWindow(1000)==EFI_ACCESS_DENIED);
-    assert(PianoBootPolicyRun()==EFI_END_OF_FILE && !window_stalls && !pumps && !loads && !starts);
-    assert(PianoBootPolicyReport()->RequestedCoreAction==PianoUsbServiceActionReboot);
-    assert(PianoBootPolicyReport()->RequestedResetTarget==PIANO_PRODUCT_RESET_RECOVERY);
-    assert(PianoBootPolicyStop()==EFI_SUCCESS);
-    goto Done;
-  }
   if(scenario>=163){
     static PIANO_FV_APPLICATION Context;
     if(scenario==166){
@@ -475,7 +464,7 @@ int main(int argc,char **argv){
   if(scenario>=129){
     CONST CHAR8 *Args=scenario==133?"bootmonitor.bootmode=recovery":"bootmonitor.bootmode=normal";
     assert(PianoBootPolicySetEntryBootArgs(Args,strlen(Args)+1)==EFI_SUCCESS);
-    if(scenario==134){assert(PianoBootPolicySetStartupTarget(PIANO_PRODUCT_STARTUP_RECOVERY+1)==EFI_INVALID_PARAMETER && PianoBootPolicyReport()->StartupDefaultAction==PIANO_PRODUCT_ACTION_REQUEST_BOOT_STABLE);assert(PianoBootPolicyStop()==EFI_SUCCESS);goto Done;}
+    if(scenario==134){assert(PianoBootPolicySetStartupTarget(4)==EFI_INVALID_PARAMETER && PianoBootPolicyReport()->StartupDefaultAction==PIANO_PRODUCT_ACTION_REQUEST_BOOT_STABLE);assert(PianoBootPolicyStop()==EFI_SUCCESS);goto Done;}
     UINT32 Target=scenario==130?3:scenario==133?1:2;
     assert(PianoBootPolicySetStartupTarget(Target)==EFI_SUCCESS);
     if(scenario>=135){
