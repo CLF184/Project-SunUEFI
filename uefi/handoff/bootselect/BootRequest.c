@@ -18,30 +18,75 @@ uint32_t PianoBootRequestCrc32(const void *Record) {
   return ~Crc;
 }
 
-static int Valid(const uint8_t *P, const uint8_t Generation[16], uint64_t *Sequence, unsigned *Target) {
+typedef struct {
+  int Valid;
+  uint64_t Sequence;
+  unsigned Target;
+  unsigned Theme;
+} REQUEST_RECORD;
+
+static int ValidTheme(const uint8_t *P, const uint8_t Generation[16], uint64_t Sequence, unsigned *Theme) {
+  static const uint8_t Magic[16] = "SUNUEFI-THEME1";
+  unsigned I;
+  if (memcmp(P, Magic, sizeof(Magic)) || Le32(P + 16) != 1 ||
+      Le32(P + 20) != PIANO_BOOT_REQUEST_RECORD_BYTES ||
+      Le64(P + 24) != Sequence || Le32(P + 32) > PIANO_BOOT_REQUEST_THEME_DARK ||
+      Le32(P + 36) != PianoBootRequestCrc32(P) ||
+      memcmp(P + 40, Generation, 16)) return 0;
+  for (I = 56; I < PIANO_BOOT_REQUEST_RECORD_BYTES; ++I)
+    if (P[I]) return 0;
+  *Theme = Le32(P + 32);
+  return 1;
+}
+
+static REQUEST_RECORD Read(const uint8_t *P, const uint8_t Generation[16]) {
   static const uint8_t Magic[16] = "SUNUEFI-NEXTv1";
   unsigned I, Nonzero = 0;
+  REQUEST_RECORD R = {0};
   for (I = 0; I < 16; ++I) {
-    if (P[I] != Magic[I] || P[40 + I] != Generation[I]) return 0;
+    if (P[I] != Magic[I] || P[40 + I] != Generation[I]) return R;
     Nonzero |= Generation[I];
   }
   if (!Nonzero || Le32(P + 16) != 1 || Le32(P + 20) != PIANO_BOOT_REQUEST_RECORD_BYTES ||
-      Le32(P + 32) > PIANO_BOOT_REQUEST_WINDOWS || Le32(P + 36) != PianoBootRequestCrc32(P)) return 0;
-  for (I = 56; I < 64; ++I) if (P[I]) return 0;
-  *Sequence = Le64(P + 24); *Target = Le32(P + 32);
-  return *Sequence || *Target == PIANO_BOOT_REQUEST_NONE;
+      Le32(P + 32) > PIANO_BOOT_REQUEST_WINDOWS || Le32(P + 36) != PianoBootRequestCrc32(P)) return R;
+  for (I = 56; I < PIANO_BOOT_REQUEST_RECORD_BYTES; ++I) if (P[I]) return R;
+  R.Sequence = Le64(P + 24); R.Target = Le32(P + 32); R.Valid = 1;
+  if (!ValidTheme(P + PIANO_BOOT_REQUEST_THEME_OFFSET, Generation, R.Sequence, &R.Theme))
+    R.Theme = PIANO_BOOT_REQUEST_THEME_LIGHT;
+  return R;
+}
+
+static int Select(const void *Pages, const uint8_t Generation[16], REQUEST_RECORD *Result) {
+  const uint8_t *P = Pages;
+  REQUEST_RECORD First, Second;
+  if (!P || !Generation) return 0;
+  First = Read(P, Generation);
+  Second = Read(P + PIANO_BOOT_REQUEST_PAGE_BYTES, Generation);
+  if (!First.Valid) {
+    if (!Second.Valid) return 0;
+    *Result = Second;
+    return 1;
+  }
+  if (!Second.Valid) {
+    *Result = First;
+    return 1;
+  }
+  if (First.Sequence == Second.Sequence) {
+    if (First.Target != Second.Target) return 0;
+    *Result = First;
+    if (First.Theme != Second.Theme) Result->Theme = PIANO_BOOT_REQUEST_THEME_LIGHT;
+    return 1;
+  }
+  *Result = First.Sequence > Second.Sequence ? First : Second;
+  return 1;
 }
 
 unsigned PianoBootRequestSelect(const void *Pages, const uint8_t Generation[16]) {
-  const uint8_t *P = Pages;
-  uint64_t Sequence[2] = {0, 0};
-  unsigned Target[2] = {0, 0};
-  int First, Second;
-  if (!P || !Generation) return PIANO_BOOT_REQUEST_NONE;
-  First = Valid(P, Generation, &Sequence[0], &Target[0]);
-  Second = Valid(P + PIANO_BOOT_REQUEST_PAGE_BYTES, Generation, &Sequence[1], &Target[1]);
-  if (!First) return Second ? Target[1] : PIANO_BOOT_REQUEST_NONE;
-  if (!Second) return Target[0];
-  if (Sequence[0] == Sequence[1]) return Target[0] == Target[1] ? Target[0] : PIANO_BOOT_REQUEST_NONE;
-  return Sequence[0] > Sequence[1] ? Target[0] : Target[1];
+  REQUEST_RECORD R;
+  return Select(Pages, Generation, &R) ? R.Target : PIANO_BOOT_REQUEST_NONE;
+}
+
+unsigned PianoBootRequestSelectTheme(const void *Pages, const uint8_t Generation[16]) {
+  REQUEST_RECORD R;
+  return Select(Pages, Generation, &R) ? R.Theme : PIANO_BOOT_REQUEST_THEME_LIGHT;
 }

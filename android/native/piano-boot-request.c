@@ -17,10 +17,11 @@
 #define BOOT_MAX (96u * 1024u * 1024u)
 static const unsigned char split_magic[16] = "SUNUEFI-SPLITv1";
 static const unsigned char request_magic[16] = "SUNUEFI-NEXTv1";
+static const unsigned char theme_magic[16] = "SUNUEFI-THEME1";
 struct record {
   int valid;
   uint64_t sequence;
-  uint32_t target;
+  uint32_t target, theme;
   unsigned char page[PAGE];
 };
 static uint32_t le32(const unsigned char *p) {
@@ -135,9 +136,26 @@ static void read_record(struct record *r, const unsigned char generation[16]) {
   r->target = le32(p + 32);
   r->valid = nonzero && !reserved && !memcmp(p, request_magic, 16) &&
              !memcmp(p + 40, generation, 16) && le32(p + 16) == 1 &&
-             le32(p + 20) == 64 && r->target <= 3 &&
+             le32(p + 20) == 64 && r->target <= PIANO_BOOT_REQUEST_WINDOWS &&
              le32(p + 36) == PianoBootRequestCrc32(p) &&
              (r->sequence || !r->target);
+  r->theme = PIANO_BOOT_REQUEST_THEME_LIGHT;
+  if (r->valid) {
+    const unsigned char *q = p + PIANO_BOOT_REQUEST_THEME_OFFSET;
+    unsigned present = 0, side_reserved = 0;
+    for (unsigned i = 0; i < 64; i++) present |= q[i];
+    for (unsigned i = 56; i < 64; i++) side_reserved |= q[i];
+    if (present) {
+      if (memcmp(q, theme_magic, 16) || le32(q + 16) != 1 || le32(q + 20) != 64 ||
+          le64(q + 24) != r->sequence || le32(q + 32) > PIANO_BOOT_REQUEST_THEME_DARK ||
+          memcmp(q + 40, generation, 16) || side_reserved ||
+          le32(q + 36) != PianoBootRequestCrc32(q)) {
+        r->valid = 0;
+      } else {
+        r->theme = le32(q + 32);
+      }
+    }
+  }
 }
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--help")) {
@@ -217,6 +235,7 @@ int main(int argc, char **argv) {
                                                                  : 0;
   uint64_t sequence = records[current].sequence;
   uint32_t chosen = records[current].target;
+  uint32_t theme = records[current].theme;
   int result = 0;
   if (writing && (!strcmp(action, "set") || chosen)) {
     if (sequence == UINT64_MAX) {
@@ -228,8 +247,7 @@ int main(int argc, char **argv) {
                     : records[0].sequence <= records[1].sequence ? 0
                                                                  : 1;
     unsigned char expected[PAGE], verify[PAGE];
-    memcpy(expected, records[page].page, PAGE);
-    memset(expected, 0, 64);
+    memset(expected, 0, PAGE);
     memcpy(expected, request_magic, 16);
     put32(expected + 16, 1);
     put32(expected + 20, 64);
@@ -237,6 +255,14 @@ int main(int argc, char **argv) {
     put32(expected + 32, target);
     memcpy(expected + 40, generation, 16);
     put32(expected + 36, PianoBootRequestCrc32(expected));
+    unsigned char *side = expected + PIANO_BOOT_REQUEST_THEME_OFFSET;
+    memcpy(side, theme_magic, 16);
+    put32(side + 16, 1);
+    put32(side + 20, 64);
+    put64(side + 24, sequence + 1);
+    put32(side + 32, theme);
+    memcpy(side + 40, generation, 16);
+    put32(side + 36, PianoBootRequestCrc32(side));
     int ro = 0, restore = 0;
     if (S_ISBLK(info.st_mode)) {
       if (ioctl(fd, BLKROGET, &ro)) {
@@ -296,8 +322,9 @@ int main(int argc, char **argv) {
     printf("{\"target\":%u,\"sequence\":%" PRIu64
            ",\"request_pages_offset\":%" PRIu64
            ",\"operation\":\"%s\",\"app_generation\":\"%s\","
-           "\"original_kernel_changed\":false}\n",
-           chosen, sequence, offset, action, generation_hex);
+           "\"theme\":\"%s\",\"original_kernel_changed\":false}\n",
+           chosen, sequence, offset, action, generation_hex,
+           theme == PIANO_BOOT_REQUEST_THEME_DARK ? "dark" : "light");
   }
   return result;
 }

@@ -195,6 +195,23 @@ class PianoBootRepackTests(unittest.TestCase):
             self.assertFalse(record['persistent_request']['changed_wrapper_probe']['avb_hash_matches'])
             self.assertIn(EEA_FINGERPRINT, (output / record['wrapped_file']).read_bytes())
             self.assertEqual(stock.read_bytes(), image)
+            wrapped = output / record['wrapped_file']
+            themed = base / 'themed.img'
+            themed_again = base / 'themed-again.img'
+            dark = subprocess.run([str(self.binary), 'request', '--input', str(wrapped),
+                                   '--output', str(themed), '--target', 'windows', '--theme', 'dark'],
+                                  capture_output=True, text=True, check=True)
+            dark = json.loads(dark.stdout)
+            self.assertEqual((dark['target'], dark['theme']), (4, 'dark'))
+            light = subprocess.run([str(self.binary), 'request', '--input', str(themed),
+                                    '--output', str(themed_again), '--theme', 'light'],
+                                   capture_output=True, text=True, check=True)
+            light = json.loads(light.stdout)
+            self.assertEqual((light['target'], light['theme']), (4, 'light'))
+            restored_themed = base / 'restored-themed.img'
+            subprocess.run([str(self.binary), 'restore', '--input', str(themed_again),
+                            '--output', str(restored_themed)], capture_output=True, check=True)
+            self.assertEqual(restored_themed.read_bytes(), image)
 
     def test_custom_gki_roundtrip_and_explicit_modified_source_choice(self):
         variants = {}

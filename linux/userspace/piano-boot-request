@@ -9,11 +9,20 @@ import subprocess
 import zlib
 
 MAGIC = b'SUNUEFI-NEXTv1\0'.ljust(16, b'\0')
+THEME_MAGIC = b'SUNUEFI-THEME1\0'.ljust(16, b'\0')
+THEME_OFFSET = 128
 
 
 def request_crc(record):
     data = bytearray(record); data[36:40] = bytes(4)
     return zlib.crc32(data)
+
+
+def theme_record(sequence, generation, theme):
+    raw = bytearray(struct.pack('<16sIIQII16s8s', THEME_MAGIC, 1, 64,
+                                sequence, theme, 0, generation, bytes(8)))
+    struct.pack_into('<I', raw, 36, request_crc(raw))
+    return bytes(raw)
 
 
 def layout(stream):
@@ -51,11 +60,22 @@ def records(stream, offset, generation):
                  struct.unpack_from('<II', raw, 16) == (1, 64) and
                  raw[40:56] == generation and not any(raw[56:64]) and
                  struct.unpack_from('<I', raw, 36)[0] == request_crc(raw) and
-                 struct.unpack_from('<I', raw, 32)[0] <= 3)
+                 struct.unpack_from('<I', raw, 32)[0] <= 4)
         sequence = struct.unpack_from('<Q', raw, 24)[0] if valid else 0
         target = struct.unpack_from('<I', raw, 32)[0] if valid else 0
         valid = valid and (sequence != 0 or target == 0)
-        result.append({'page': page, 'valid': valid, 'sequence': sequence, 'target': target, 'data': data})
+        theme = 0
+        side = data[THEME_OFFSET:THEME_OFFSET+64]
+        if valid and any(side):
+            valid = (side[:16] == THEME_MAGIC and
+                     struct.unpack_from('<II', side, 16) == (1, 64) and
+                     struct.unpack_from('<Q', side, 24)[0] == sequence and
+                     struct.unpack_from('<I', side, 32)[0] in (0, 1) and
+                     side[40:56] == generation and not any(side[56:64]) and
+                     struct.unpack_from('<I', side, 36)[0] == request_crc(side))
+            theme = struct.unpack_from('<I', side, 32)[0] if valid else 0
+        result.append({'page': page, 'valid': valid, 'sequence': sequence, 'target': target,
+                       'theme': theme, 'data': data})
     return result
 
 
@@ -67,12 +87,13 @@ def operate(path, action, target=0):
     valid = [r for r in pages if r['valid']]
     if not valid: raise ValueError('Both request records are invalid')
     current = max(valid, key=lambda r:r['sequence'])
+    current_theme = current['theme']
     if writing and (action == 'set' or current['target'] != 0):
-        selected = min(pages, key=lambda r:r['sequence'] if r['valid'] else -1)
         sequence = current['sequence']+1
         raw = bytearray(struct.pack('<16sIIQII16s8s', MAGIC, 1, 64, sequence, target, 0, generation, bytes(8)))
         struct.pack_into('<I', raw, 36, request_crc(raw))
-        data = bytearray(selected['data']); data[:64] = raw
+        data = bytearray(4096); data[:64] = raw
+        data[THEME_OFFSET:THEME_OFFSET+64] = theme_record(sequence, generation, current_theme)
         if block: subprocess.run(['blockdev', '--setrw', str(path)], check=True)
         try:
             with path.open('r+b', buffering=0) as stream:
@@ -81,9 +102,10 @@ def operate(path, action, target=0):
                 if stream.read(4096) != data: raise ValueError('Request page readback differs')
         finally:
             if block: subprocess.run(['blockdev', '--setro', str(path)], check=True)
-        current = {'sequence': sequence, 'target': target}
+        current = {'sequence': sequence, 'target': target, 'theme': current_theme}
     return {'target': current['target'], 'sequence': current['sequence'], 'request_pages_offset': offset,
-            'operation': action, 'original_kernel_changed': False}
+            'operation': action, 'theme': 'dark' if current_theme else 'light',
+            'original_kernel_changed': False}
 
 
 def main():

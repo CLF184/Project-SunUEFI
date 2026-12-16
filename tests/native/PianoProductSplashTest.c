@@ -43,6 +43,11 @@ int main(int Argc,char **Argv){
    if(Pixels[Y*Width+X].Green==73)++HintPixels;
  for(UINT32 Y=R.KeysY;Y<R.KeysY+7*R.KeysScale;++Y)for(UINT32 X=0;X<Width;++X)
    if(Pixels[Y*Width+X].Red==112)++KeysPixels;
+ Reset(3200,2136);Info.HorizontalResolution=Width;Info.VerticalResolution=Height;
+ assert(PianoProductDrawSplashTheme(&Gop,Alive,&R,TRUE)==EFI_SUCCESS);
+ Corner=Pixels[0];assert(Corner.Red==16&&Corner.Green==20&&Corner.Blue==19);
+ Center=Pixels[(R.LogoY+R.LogoSize/2)*Width+R.LogoX+R.LogoSize/2];
+ assert(Center.Red>=200&&Center.Green>=70&&Center.Green<=120&&Center.Blue==0);
 #ifdef PIANO_EARLY_SPLASH
  assert(HintPixels>3000&&KeysPixels>3000); // Shorter, accurate early-entry hints.
 #else

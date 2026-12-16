@@ -30,6 +30,7 @@
 static const unsigned char split_magic[16] = "SUNUEFI-SPLITv1";
 static const unsigned char catalog_magic[16] = "SUNUEFI-RSTRv1";
 static const unsigned char request_magic[16] = "SUNUEFI-NEXTv1";
+static const unsigned char theme_magic[16] = "SUNUEFI-THEME1";
 static const unsigned char app_magic[16] = "SUNUEFI-APPv1";
 struct blob { unsigned char *data; size_t size; };
 struct avb {
@@ -502,7 +503,7 @@ static void quote(FILE *f, const char *s) {
 struct identity { char slot[16], node[64], rom[1024], bootprop[1024]; };
 struct snapshot { struct identity id; struct stat st; int fd; struct blob bytes; struct boot boot; char sha[65]; };
 struct options {
-  const char *action, *device, *slot, *rom, *bootprop, *policy, *output, *source, *state, *state_output, *payload, *target, *input;
+  const char *action, *device, *slot, *rom, *bootprop, *policy, *output, *source, *state, *state_output, *payload, *target, *theme, *input;
   const char *payload_output;
   int execute, preview, reject_wrapped, require_ready, read_only;
   int confirm_modified;
@@ -611,22 +612,32 @@ static const unsigned char *catalog(const struct blob *b, const unsigned char *m
   return b->data + PAGE + align_to(le64(m + 72) + le64(m + 80), 16);
 }
 static uint64_t request_offset(const unsigned char *m) { return PAGE + align_to(le64(m + 32), PAGE); }
-struct request_state { int valid[2], newest; uint64_t sequence[2]; unsigned target[2]; };
+struct request_state { int valid[2], newest; uint64_t sequence[2]; unsigned target[2], theme[2]; };
 static struct request_state read_requests(const struct blob *b, const unsigned char *m) {
   struct request_state r = {0}; uint64_t offset = request_offset(m);
   require(range(offset, 2 * PAGE, b->size), "request pages outside BOOT");
   for (unsigned i = 0; i < 2; i++) {
     const unsigned char *p = b->data + offset + i * PAGE;
-    require(!nonzero(p + 64, PAGE - 64), "unexpected data in owned NEXT page padding");
+    const unsigned char *q = p + PIANO_BOOT_REQUEST_THEME_OFFSET;
+    require(!nonzero(p + 64, PIANO_BOOT_REQUEST_THEME_OFFSET - 64) &&
+            !nonzero(q + 64, PAGE - PIANO_BOOT_REQUEST_THEME_OFFSET - 64),
+            "unexpected data in owned NEXT page padding");
     r.sequence[i] = le64(p + 24); r.target[i] = le32(p + 32);
     r.valid[i] = !memcmp(p, request_magic, 16) && le32(p + 16) == 1 && le32(p + 20) == 64 &&
       r.target[i] <= PIANO_BOOT_REQUEST_WINDOWS && (r.sequence[i] || !r.target[i]) &&
       !memcmp(p + 40, m + 96, 16) && !nonzero(p + 56, 8) && le32(p + 36) == PianoBootRequestCrc32(p);
+    r.theme[i] = PIANO_BOOT_REQUEST_THEME_LIGHT;
+    if (nonzero(q, 64)) require(!memcmp(q, theme_magic, 16) && le32(q + 16) == 1 &&
+      le32(q + 20) == 64 && le64(q + 24) == r.sequence[i] &&
+      le32(q + 32) <= PIANO_BOOT_REQUEST_THEME_DARK && !memcmp(q + 40, m + 96, 16) &&
+      !nonzero(q + 56, 8) && le32(q + 36) == PianoBootRequestCrc32(q), "invalid owned NEXT theme record");
+    if (nonzero(q, 64)) r.theme[i] = le32(q + 32);
   }
   require(r.valid[0] || r.valid[1], "both owned request CRC/generation records are invalid");
   require(!(r.valid[0] && r.valid[1] && r.sequence[0] == r.sequence[1] && r.target[0] != r.target[1]), "conflicting request records");
   r.newest = !r.valid[0] || (r.valid[1] && r.sequence[1] > r.sequence[0]);
   require(r.target[r.newest] == PianoBootRequestSelect(b->data + offset, m + 96), "request reader/writer contract differs");
+  require(r.theme[r.newest] == PianoBootRequestSelectTheme(b->data + offset, m + 96), "request theme reader/writer contract differs");
   return r;
 }
 static void wrapper_hash(const struct blob *b, const unsigned char *m, char result[65]) {
@@ -647,14 +658,31 @@ static unsigned target_number(const char *target) {
   if (!strcmp(target, "windows")) return PIANO_BOOT_REQUEST_WINDOWS;
   fail("unknown persistent request target"); return 0;
 }
-static unsigned update_request(struct blob *b, const unsigned char *m, unsigned target) {
+static unsigned theme_number(const char *theme) {
+  require(theme != NULL, "--theme is required");
+  if (!strcmp(theme, "light")) return PIANO_BOOT_REQUEST_THEME_LIGHT;
+  if (!strcmp(theme, "dark")) return PIANO_BOOT_REQUEST_THEME_DARK;
+  fail("unknown theme"); return 0;
+}
+static const char *theme_name(unsigned theme) {
+  return theme == PIANO_BOOT_REQUEST_THEME_DARK ? "dark" : "light";
+}
+static void write_request_page(unsigned char *p, const unsigned char *generation,
+  uint64_t sequence, unsigned target, unsigned theme) {
+  unsigned char *q = p + PIANO_BOOT_REQUEST_THEME_OFFSET;
+  memset(p, 0, PAGE); initial_request(p, generation); put64(p + 24, sequence); put32(p + 32, target);
+  put32(p + 36, PianoBootRequestCrc32(p));
+  memcpy(q, theme_magic, 16); put32(q + 16, 1); put32(q + 20, 64); put64(q + 24, sequence);
+  put32(q + 32, theme); memcpy(q + 40, generation, 16); put32(q + 36, PianoBootRequestCrc32(q));
+}
+static unsigned update_request(struct blob *b, const unsigned char *m, unsigned target, unsigned theme) {
   struct request_state r = read_requests(b, m);
   require(r.sequence[r.newest] < UINT64_MAX, "request sequence exhausted");
   unsigned page = !r.valid[0] ? 0 : (!r.valid[1] ? 1 : (r.sequence[0] <= r.sequence[1] ? 0 : 1));
   unsigned char *p = b->data + request_offset(m) + page * PAGE;
-  memset(p, 0, 64); initial_request(p, m + 96); put64(p + 24, r.sequence[r.newest] + 1); put32(p + 32, target);
-  put32(p + 36, PianoBootRequestCrc32(p)); r = read_requests(b, m);
-  require(r.target[r.newest] == target, "new persistent request CRC/select failed"); return page;
+  write_request_page(p, m + 96, r.sequence[r.newest] + 1, target, theme); r = read_requests(b, m);
+  require(r.target[r.newest] == target && r.theme[r.newest] == theme,
+          "new persistent request CRC/select failed"); return page;
 }
 static int policy_ready(const struct json *j) {
   static const char *tests[] = {"lossless_roundtrip", "current_source_guard", "active_slot_guard", "nested_wrapper_rejected",
@@ -845,7 +873,7 @@ static void export_payloads(const char *directory, const struct components *p, c
   save_or_match(path, &descriptor); free(descriptor.data);
 }
 static int file_adopt(const struct options *o, const struct json *policy) {
-  require(!o->execute && !o->device && !o->slot && !o->rom && !o->bootprop && !o->source && !o->state && !o->payload && !o->target && !o->output,
+  require(!o->execute && !o->device && !o->slot && !o->rom && !o->bootprop && !o->source && !o->state && !o->payload && !o->target && !o->theme && !o->output,
           "file adopt is read-only and accepts input, policy, optional state-output and payload-output-dir");
   struct blob wrapped = load(o->input, BOOT_BYTES); struct boot boot = parse_boot(&wrapped, 0);
   const unsigned char *m = find_split(&wrapped, &boot); uint64_t bytes, records;
@@ -884,16 +912,17 @@ static struct blob upgrade_wrapper(const struct json *policy, const char *direct
   require(back.size == original->size && !memcmp(back.data, original->data, back.size), "upgraded BOOT does not restore the same stock source");
   free(back.data);
   unsigned char *next = result.data + request_offset(rm);
-  put64(next + 24, before.sequence[before.newest] + 1); put32(next + 32, before.target[before.newest]);
-  put32(next + 36, PianoBootRequestCrc32(next));
+  write_request_page(next, rm + 96, before.sequence[before.newest] + 1,
+                     before.target[before.newest], before.theme[before.newest]);
   struct request_state after = read_requests(&result, rm);
   require(after.target[after.newest] == before.target[before.newest] &&
+          after.theme[after.newest] == before.theme[before.newest] &&
           after.sequence[after.newest] == before.sequence[before.newest] + 1, "upgrade lost the persistent boot selection");
   free(old.selector.data); free(sel.data); free(shim.data); free(fd.data); free(app.data); return result;
 }
 static int file_upgrade(const struct options *o, const struct json *policy) {
   require(!o->execute && !o->device && !o->slot && !o->rom && !o->bootprop && !o->source && !o->state &&
-          !o->target && !o->payload_output && o->payload && o->output,
+          !o->target && !o->theme && !o->payload_output && o->payload && o->output,
           "file upgrade uses input, output, policy, payload-dir and optional state-output; no Android identities");
   struct blob wrapped = load(o->input, BOOT_BYTES); struct boot boot = parse_boot(&wrapped, 0);
   const unsigned char *m = find_split(&wrapped, &boot); uint64_t bytes, records;
@@ -940,6 +969,7 @@ static int online_main(int argc, char **argv) {
     else if (!strcmp(name, "--payload-dir")) field = &o.payload;
     else if (!strcmp(name, "--payload-output-dir")) field = &o.payload_output;
     else if (!strcmp(name, "--target")) field = &o.target;
+    else if (!strcmp(name, "--theme")) field = &o.theme;
     else if (!strcmp(name, "--input")) field = &o.input;
     require(field && !*field, "unknown/duplicate interface option"); *field = value;
   }
@@ -954,12 +984,18 @@ static int online_main(int argc, char **argv) {
             "file request uses --input/--output, never --execute or device identities");
     struct blob b = load(o.input, BOOT_BYTES); struct boot boot = parse_boot(&b, 0); const unsigned char *m = find_split(&b, &boot);
     uint64_t bytes, records; struct blob original = restore(&b, &boot, m, &bytes, &records); free(original.data);
-    unsigned target = target_number(o.target); if (!o.preview) { (void)update_request(&b, m, target); save(o.output, &b); }
+    struct request_state before = read_requests(&b, m);
+    require(o.target || o.theme, "request needs --target or --theme");
+    unsigned target = o.target ? target_number(o.target) : before.target[before.newest];
+    unsigned theme = o.theme ? theme_number(o.theme) : before.theme[before.newest];
+    if (!o.preview) { (void)update_request(&b, m, target, theme); save(o.output, &b); }
     struct request_state r = read_requests(&b, m);
     char full_sha[65]; hash_hex(b.data, b.size, full_sha);
-    printf("{\"status\":\"%s\",\"target\":%u,\"sequence\":%" PRIu64 ",\"requested_target\":%u,"
+    printf("{\"status\":\"%s\",\"target\":%u,\"sequence\":%" PRIu64 ",\"theme\":\"%s\","
+           "\"requested_target\":%u,\"requested_theme\":\"%s\","
            "\"crc_valid\":true,\"persistent\":true,\"file_sha256\":\"%s\",\"device_operation_performed\":false}\n",
-           o.preview ? "FILE_REQUEST_PREVIEW" : "FILE_REQUEST_SAVED", r.target[r.newest], r.sequence[r.newest], target, full_sha);
+           o.preview ? "FILE_REQUEST_PREVIEW" : "FILE_REQUEST_SAVED", r.target[r.newest], r.sequence[r.newest],
+           theme_name(r.theme[r.newest]), target, theme_name(theme), full_sha);
     free(b.data); return 0;
   }
   struct json policy = {0}; read_json(o.policy, &policy); check_policy(&policy); int ready = policy_ready(&policy);
@@ -984,7 +1020,7 @@ static int online_main(int argc, char **argv) {
   if (m) original = restore(&s.bytes, &s.boot, m, &catalog_bytes, &records);
   require(!o.reject_wrapped || !m, "active BOOT is already wrapped");
   if (!strcmp(o.action, "adopt")) {
-    require(m && !o.execute && !o.output && !o.source && !o.payload && !o.target && o.state_output,
+    require(m && !o.execute && !o.output && !o.source && !o.payload && !o.target && !o.theme && o.state_output,
             "adopt needs a wrapped current BOOT and state-output; BOOT is read-only");
     struct components p = check_wrapper_policy(&policy, &s.bytes, &original, m);
     if (o.state) { struct json state = {0}; read_json(o.state, &state); check_owned(&state, &s, m); free(state.text.data); }
@@ -993,7 +1029,7 @@ static int online_main(int argc, char **argv) {
     struct blob state = installation_state(&s, &s.bytes, m, "ADOPTED_READ_ONLY_VERIFIED");
     finish_state(o.state_output, &state); emit_result(&state, NULL); free(state.data); free(p.selector.data);
   } else if (!strcmp(o.action, "upgrade")) {
-    require(m && o.execute && o.state_output && o.payload && !o.output && !o.source && !o.target,
+    require(m && o.execute && o.state_output && o.payload && !o.output && !o.source && !o.target && !o.theme,
             "upgrade needs a current SPLITv1+RSTRv1 BOOT, new payloads, state-output and --execute");
     if (o.state) { struct json state = {0}; read_json(o.state, &state); check_owned(&state, &s, m); free(state.text.data); }
     struct blob result = upgrade_wrapper(&policy, o.payload, &s.bytes, &original, m);
@@ -1008,7 +1044,8 @@ static int online_main(int argc, char **argv) {
     require(!unlink(pending), "could not remove prepared upgrade state"); sync_parent(pending);
     emit_result(&state, NULL); free(state.data); free(result.data);
   } else if (!strcmp(o.action, "repack")) {
-    require(!m && o.execute && o.source && o.state_output && o.payload && !o.output && !o.state, "repack needs unwrapped source metadata, payloads, state output and --execute");
+    require(!m && o.execute && o.source && o.state_output && o.payload && !o.output && !o.state && !o.target && !o.theme,
+            "repack needs unwrapped source metadata, payloads, state output and --execute");
     struct json source = {0}; read_json(o.source, &source); check_identity(&source, &s); string_matches(&source, 0, "source_sha256", s.sha);
     struct blob sel = payload(&policy, o.payload, "selector.bin", 65536), shim = payload(&policy, o.payload, "shim.bin", 1024 * 1024);
     struct blob fd = payload(&policy, o.payload, "fd.bin", 0x300000), app = payload(&policy, o.payload, "app.bin", 64 * 1024 * 1024);
@@ -1031,27 +1068,32 @@ static int online_main(int argc, char **argv) {
     require(m && o.state && !o.output && !o.source && !o.payload && !o.state_output, "restore/request needs the current installed wrapper state");
     struct json state = {0}; read_json(o.state, &state); check_owned(&state, &s, m);
     if (!strcmp(o.action, "restore")) {
-      require(o.execute && !o.target && original.size == s.bytes.size, "restore requires --execute and exact active BOOT size");
+      require(o.execute && !o.target && !o.theme && original.size == s.bytes.size, "restore requires --execute and exact active BOOT size");
       char after[65]; hash_hex(original.data, original.size, after);
       write_guarded(&o, &s, original.data, original.size, 0, after);
       printf("{\"status\":\"RESTORED_READBACK_VERIFIED\",\"source_sha256\":\"%s\",\"active_slot\":\"%s\",\"boot_bytes\":%zu}\n", after, s.id.slot, original.size);
     } else {
       require(o.execute || o.preview, "request requires --preview or explicit --execute");
-      unsigned target = target_number(o.target); struct request_state before = read_requests(&s.bytes, m);
+      require(o.target || o.theme, "request needs --target or --theme");
+      struct request_state before = read_requests(&s.bytes, m);
+      unsigned target = o.target ? target_number(o.target) : before.target[before.newest];
+      unsigned theme = o.theme ? theme_number(o.theme) : before.theme[before.newest];
       if (o.execute) {
-        unsigned page = update_request(&s.bytes, m, target); char after[65]; hash_hex(s.bytes.data, s.bytes.size, after);
+        unsigned page = update_request(&s.bytes, m, target, theme); char after[65]; hash_hex(s.bytes.data, s.bytes.size, after);
         uint64_t offset = request_offset(m) + page * PAGE;
         write_guarded(&o, &s, s.bytes.data + offset, PAGE, offset, after);
       }
       struct request_state r = read_requests(&s.bytes, m);
       printf("{\"status\":\"%s\",\"stored\":%s,\"target\":%u,\"sequence\":%" PRIu64 ",\"previous_target\":%u,"
-             "\"requested_target\":%u,\"persistent\":true,\"crc_valid\":true,\"active_slot\":\"%s\"}\n",
+             "\"requested_target\":%u,\"theme\":\"%s\",\"previous_theme\":\"%s\",\"requested_theme\":\"%s\","
+             "\"persistent\":true,\"crc_valid\":true,\"active_slot\":\"%s\"}\n",
              o.execute ? "REQUEST_READBACK_VERIFIED" : "REQUEST_PREVIEW", o.execute ? "true" : "false", r.target[r.newest],
-             r.sequence[r.newest], before.target[before.newest], target, s.id.slot);
+             r.sequence[r.newest], before.target[before.newest], target, theme_name(r.theme[r.newest]),
+             theme_name(before.theme[before.newest]), theme_name(theme), s.id.slot);
     }
     free(state.text.data);
   } else {
-    require(!o.execute && !o.target && !o.source && !o.payload && !o.state_output, "probe/status is read-only");
+    require(!o.execute && !o.target && !o.theme && !o.source && !o.payload && !o.state_output, "probe/status is read-only");
     int owned = 0; struct request_state r = {0};
     if (o.state) { require(m != NULL, "installed wrapper is no longer present"); struct json state = {0}; read_json(o.state, &state); check_owned(&state, &s, m); free(state.text.data); owned = 1; }
     if (m) r = read_requests(&s.bytes, m);
@@ -1093,11 +1135,12 @@ int main(int argc, char **argv) {
          "piano-boot-repack restore --input WRAPPED.img --output RESTORED.img\n"
          "piano-boot-repack adopt --input WRAPPED.img --policy FILE [--state-output FILE] [--payload-output-dir DIR]\n"
          "piano-boot-repack upgrade --input WRAPPED.img --output NEW.img --policy FILE --payload-dir DIR\n"
-         "piano-boot-repack request --input WRAPPED.img --output NEW.img --target android|uefi|linux|setup\n"
+         "piano-boot-repack request --input WRAPPED.img --output NEW.img [--target android|uefi|linux|setup|windows] [--theme light|dark]\n"
          "Android: probe/status --boot-device /dev/block/by-name/boot_a|boot_b --active-slot _a|_b --policy FILE\n"
          "Android: adopt --boot-device ... --active-slot ... --policy FILE --state-output FILE [--payload-output-dir DIR]\n"
          "Android: upgrade --boot-device ... --active-slot ... --policy FILE --payload-dir DIR --state-output FILE [--installed-state FILE] --execute\n"
          "Android: repack --boot-device ... --active-slot ... --policy FILE --source-metadata FILE --payload-dir DIR --state-output FILE --execute [--confirm-modified-boot]\n"
+         "Android: request --boot-device ... --active-slot ... --policy FILE --installed-state FILE [--target TARGET] [--theme light|dark] --execute\n"
          "File repack: --allow-modified-boot accepts missing/stale AVB only; kernel and lossless restore checks remain mandatory.\n"
          "repack/upgrade/restore/request online writes require --execute and current-ROM metadata/state.\n"
          "No inactive-slot, Recovery, vbmeta, GPT, OTA automation or automatic reboot.");

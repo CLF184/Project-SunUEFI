@@ -37,6 +37,13 @@ def fixture():
     return bytes(image)
 
 
+def theme_record(sequence, theme):
+    record = bytearray(struct.pack('<16sIIQII16s8s', b'SUNUEFI-THEME1', 1, 64,
+                                   sequence, theme, 0, GENERATION, bytes(8)))
+    struct.pack_into('<I', record, 36, zlib.crc32(record))
+    return bytes(record)
+
+
 class NextBootTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -84,6 +91,26 @@ class NextBootTests(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout)['target'], 0)
         # The old syntax remains available; no generation pin is inferred.
         self.assertEqual(self.run_native('set', '--device', str(path), '--target', 'linux').returncode, 0)
+
+    def test_native_target_rewrites_preserve_dark_theme_sidecar(self):
+        path = self.base / 'themed.img'
+        image = bytearray(fixture())
+        for offset in (8192, 12288):
+            image[offset+128:offset+192] = theme_record(0, 1)
+        path.write_bytes(image)
+        status = json.loads(self.run_native('status', '--device', str(path)).stdout)
+        self.assertEqual(status['theme'], 'dark')
+        result = self.run_native('set', '--device', str(path), '--target', 'menu')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        saved = json.loads(result.stdout)
+        self.assertEqual((saved['target'], saved['theme'], saved['sequence']), (1, 'dark', 1))
+        result = self.run_native('consume', '--device', str(path))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        saved = json.loads(result.stdout)
+        self.assertEqual((saved['target'], saved['theme'], saved['sequence']), (0, 'dark', 2))
+        pages = path.read_bytes()
+        self.assertEqual(pages[8192+64:8192+128], bytes(64))
+        self.assertEqual(pages[8192+192:12288], bytes(12288-8192-192))
 
     def test_bad_generation_and_helper_arbitrary_arguments_rejected(self):
         result = self.run_native('set', '--device', '/nonexistent', '--expect-generation', 'z'*32)

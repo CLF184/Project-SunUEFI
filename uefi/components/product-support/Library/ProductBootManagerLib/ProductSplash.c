@@ -116,7 +116,8 @@ STATIC EFI_STATUS Text(CANVAS *C,CONST CHAR8 *String,UINT32 X,UINT32 Y,UINT32 Sc
     }
   }return EFI_SUCCESS;
 }
-EFI_STATUS PianoProductDrawSplash(EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop,PIANO_SPLASH_ALIVE Alive,PIANO_SPLASH_REPORT *R) {
+EFI_STATUS PianoProductDrawSplashTheme(EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop,PIANO_SPLASH_ALIVE Alive,
+                                       PIANO_SPLASH_REPORT *R,BOOLEAN Dark) {
   if(!Gop||!Gop->Blt||!Gop->Mode||!Gop->Mode->Info||!Alive||!R)return EFI_INVALID_PARAMETER;
   if(!Alive())return EFI_ABORTED;
   *R=(PIANO_SPLASH_REPORT){0};R->Width=Gop->Mode->Info->HorizontalResolution;R->Height=Gop->Mode->Info->VerticalResolution;
@@ -130,7 +131,9 @@ EFI_STATUS PianoProductDrawSplash(EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop,PIANO_SPLASH
   R->WordmarkX=R->LogoX+R->LogoSize+Short/20;R->WordmarkY=CenterY-TitleHeight/2;
   R->HintX=R->Width*6/100;R->HintY=R->Height*89/100;R->KeysY=R->Height*94/100;
   CANVAS C={Gop,Alive,R};EFI_STATUS S;
-  EFI_GRAPHICS_OUTPUT_BLT_PIXEL Bg=Color(255,255,255),Gold=Color(255,102,0),Shade=Color(214,82,0),White=Color(64,68,74),Muted=Color(112,116,122),Cyan=Color(67,73,82);
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL Bg=Dark?Color(16,20,19):Color(255,255,255),Gold=Color(255,102,0),Shade=Color(214,82,0),
+    White=Dark?Color(224,227,225):Color(64,68,74),Muted=Dark?Color(190,201,197):Color(112,116,122),
+    Cyan=Dark?Color(85,219,199):Color(67,73,82);
   S=Rect(&C,Bg,0,0,R->Width,R->Height);if(S!=EFI_SUCCESS)goto Done;
   for(UINTN I=0;I<6;++I){SPLASH_POINT D=mSpokes[I],N={-D.Y,D.X};
     SPLASH_POINT Center={(INT32)R->LogoX+(INT32)R->LogoSize/2,(INT32)R->LogoY+(INT32)R->LogoSize/2};
@@ -149,4 +152,8 @@ EFI_STATUS PianoProductDrawSplash(EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop,PIANO_SPLASH
   S=Text(&C,mSetupHint,R->HintX,R->HintY,R->HintScale,Cyan);if(S!=EFI_SUCCESS)goto Done;
   S=Text(&C,mKeysHint,R->HintX,R->KeysY,R->KeysScale,Muted);
 Done:R->Status=S;return S;
+}
+
+EFI_STATUS PianoProductDrawSplash(EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop,PIANO_SPLASH_ALIVE Alive,PIANO_SPLASH_REPORT *R) {
+  return PianoProductDrawSplashTheme(Gop,Alive,R,FALSE);
 }

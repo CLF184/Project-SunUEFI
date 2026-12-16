@@ -187,8 +187,10 @@ RSTR 目录或缺安装记录都会拒绝；不能拿历史 ROM 镜像替代缺�
 
 request 使用共享 CRC 与双页序号，写入较旧／无效的一个 4 KiB 请求页，完整
 读回 BOOT 后才报告保存成功。目标可以选 Android(0)、UEFI(1)、Linux(2)、
-setup(3)，持续生效直到重新选择；status/preview 不消费请求，不写 misc/PMIC，
-不负责重启。模块 Action 的 `request TARGET --confirm` 保留用户明确确认。
+setup(3)、Windows(4)，`--theme light|dark` 在同一页的保留区写入
+`SUNUEFI-THEME1` 记录；省略目标或主题时保留当前值。两者持续生效直到重新选择；
+status/preview 不消费请求，不写 misc/PMIC，不负责重启。模块 Action 的
+`request TARGET --confirm` 保留用户明确确认。
 所谓 one-shot/consumed_once 不再作为产品门禁；对应检查是持久选择、
 改选与 CRC 往返。诊断 cmdline 的 `sunuefi.boot=uefi` override 与 NEXT 持久
 选择是两个接口，不能据名字把前者捆进普通模块。

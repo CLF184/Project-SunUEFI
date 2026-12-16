@@ -242,14 +242,17 @@ UKI 内含内核、initramfs、DTB 和参数，systemd-stub 调用 Linux EFI stu
 通用工具。菜单内的 Linux、设置、Shell 与重启动作交给同一个驻留核心处理，
 不会为每个页面重新创建 USB 或存储服务。
 
-菜单和 Android WebUI 共用 `gui.dark` 选择：缺省为浅色，存在
-`sunuefi_esp/sunuefi/simpleinit.uefi.cfg` 中的布尔值后按其绘制。配色由 WebUI
+三层菜单和 Android WebUI 共用同一深色／浅色选择：缺省为浅色。三项早期选择器
+从 BOOT 请求页的 `SUNUEFI-THEME1` 记录读取主题；SimpleInit 从
+`sunuefi_esp/sunuefi/simpleinit.uefi.cfg` 中的 `gui.dark` 读取，WebUI 切换时由
+原生工具同步写入两处。配色由 WebUI
 主色 `#167d70` 经 Material 3 角色色值派生，浅色使用背景 `#fafdfb`、卡片
 `#ffffff`、正文 `#191c1b`、主色 `#006b5f`、错误色 `#ba1a1a`；深色使用背景
 `#101413`、卡片 `#191c1b`、正文 `#e0e3e1`、主色 `#55dbc7`、错误色 `#ffb4ab`。
 这些成对颜色的最低对比度为 `5.73:1`，正文和主要控件不低于 WCAG 2.2 AA 的
 `4.5:1`。构建时 `tools/prepare_product_ui.py` 将色值写入 LVGL 默认主题和
-SimpleInit 主题初始化；WebUI 只保存 `gui.dark`，不修改开机流程或启动选择。
+SimpleInit 主题初始化；`EarlySplash.c` 用同一组色值绘制三项选择器。主题记录不改变
+原有 NEXTv1 选择和恢复路径；缺少或损坏主题数据时选择器保持浅色。
 
 菜单顺序使用 `boot.configs.<入口>.order` 整数。
 `tools/prepare_simpleinit.py` 负责配置与保存路径，

@@ -14,3 +14,6 @@ typedef struct {
 // text-console reconfiguration, timer, keyboard claim or BootLogo2 dependency.
 EFI_STATUS PianoProductDrawSplash(EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop,
                                  PIANO_SPLASH_ALIVE Alive,PIANO_SPLASH_REPORT *Report);
+EFI_STATUS PianoProductDrawSplashTheme(EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop,
+                                      PIANO_SPLASH_ALIVE Alive,PIANO_SPLASH_REPORT *Report,
+                                      BOOLEAN Dark);

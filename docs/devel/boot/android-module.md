@@ -20,7 +20,7 @@ SunUEFI 引导助手在 Android 中安装和维护合体 BOOT，提供 Android�
 
 页面支持中文和英文。打开页面只读取轻量状态，通常约 0.2 秒；维护页的 **检查引导** 才进行完整的只读 BOOT 检查，当前设备约两秒。管理器的 **执行** 按钮只显示当前选择和使用提示，不重启，也不输出原生工具的 JSON。
 
-页头右侧的月亮／太阳按钮切换深色和浅色模式。页面立即更新，同时把 `gui.dark` 原子写入 `sunuefi_esp/sunuefi/simpleinit.uefi.cfg` 并读回校验；下一次进入 SunUEFI 菜单时，SimpleInit 使用同一模式。写入保留文件中的其他设置，未找到 ESP 或存储操作持有锁时拒绝更改。WebUI 与开机菜单共用由现有主色 `#167d70` 派生的 Material 3 色值，对比度见[UEFI 控制台与内置菜单](uefi-console.md#内置菜单与自动保存)。
+页头右侧的月亮／太阳按钮切换深色和浅色模式。页面立即更新，原生工具先把主题写入 BOOT 自有请求页的 `SUNUEFI-THEME1` 记录并读回，供三项早期选择器使用；随后把 `gui.dark` 原子写入 `sunuefi_esp/sunuefi/simpleinit.uefi.cfg` 并读回，供 SimpleInit 菜单使用。ESP 写入失败时回滚 BOOT 主题；写入保留其他设置，未找到 ESP 或存储操作持有锁时拒绝更改。WebUI 与两层开机菜单共用由现有主色 `#167d70` 派生的 Material 3 色值，对比度见[UEFI 控制台与内置菜单](uefi-console.md#内置菜单与自动保存)。
 
 **重新安装引导** 用于 HyperOS 更新后的恢复。若当前 BOOT 仍是匹配的 SunUEFI 合体镜像，操作只重新识别现有引导；若核心版本不同，则保留当前 Android 内核和启动选择后更新；若 OTA 已换回受支持的原厂 BOOT，则从当前活动槽提取新内核，嵌入模块携带的同一套 SunUEFI 核心，并恢复先前选择。它不会自动接管 OTA，也不会预先修改非活动槽。卸载这个助手仅删除模块，现有 BOOT 和启动选择保留；需要返回 Android 时，应先在页面中选择 Android。
 

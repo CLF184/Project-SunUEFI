@@ -56,19 +56,44 @@ piano_theme_set() (
   mount -t vfat -o rw,nosuid,nodev,uid=0,gid=0,fmask=0077,dmask=0077,context=u:object_r:system_file:s0 "$esp" "$dir" 2>/dev/null || {
     echo '无法写入 SunUEFI 启动分区。' >&2; exit 1; }
   mounted=true
-  piano_theme_write_file "$dir/sunuefi/simpleinit.uefi.cfg" "$mode" || {
-    echo '开机菜单主题保存失败。' >&2; exit 1; }
+  cfg="$dir/sunuefi/simpleinit.uefi.cfg"
+  previous=$(piano_theme_file_mode "$cfg")
+  [ "$previous" = dark ] || previous=light
   umount "$dir" || { echo '启动分区未能安全卸载。' >&2; exit 1; }
   mounted=false
-  printf '{"theme":"%s","stored":true}\n' "$mode"
+  rollback_theme() {
+    "$repack" request --theme "$previous" --boot-device "$bootdev" --active-slot "$slot" \
+      --rom-fingerprint "$rom_fingerprint" --boot-fingerprint "$boot_fingerprint" \
+      --policy "$policy" --installed-state "$state" --execute >/dev/null 2>&1 || \
+      echo '早启选择器主题回滚失败，请重新保存主题。' >&2
+  }
+  result=$("$repack" request --theme "$mode" --boot-device "$bootdev" --active-slot "$slot" \
+    --rom-fingerprint "$rom_fingerprint" --boot-fingerprint "$boot_fingerprint" \
+    --policy "$policy" --installed-state "$state" --execute 2>&1) || {
+    printf '%s\n' "$result" >&2; exit 1; }
+  printf '%s\n' "$result" | grep -q "\"theme\":\"$mode\"" || {
+    echo '早启选择器主题读回不一致。' >&2; rollback_theme; exit 1; }
+  mount -t vfat -o rw,nosuid,nodev,uid=0,gid=0,fmask=0077,dmask=0077,context=u:object_r:system_file:s0 "$esp" "$dir" 2>/dev/null || {
+    rollback_theme; echo '无法写入 SunUEFI 启动分区。' >&2; exit 1; }
+  mounted=true
+  if ! piano_theme_write_file "$cfg" "$mode"; then
+    rollback_theme
+    echo '开机菜单主题保存失败。' >&2
+    exit 1
+  fi
+  umount "$dir" || { echo '启动分区未能安全卸载。' >&2; exit 1; }
+  mounted=false
+  printf '{"theme":"%s","stored":true,"boot_theme":"%s","simpleinit_theme":"%s"}\n' "$mode" "$mode" "$mode"
 )
 
 piano_quick_status() {
-  wrapped=false; route=unknown; destination=unknown; chosen=null; sequence=null
+  wrapped=false; route=unknown; destination=unknown; chosen=null; sequence=null; request_theme=light
   request_status=unavailable
   if info=$("$request" status --device "$bootdev" 2>/dev/null); then
     chosen=$(printf '%s\n' "$info" | sed -n 's/.*"target":\([0-4]\).*/\1/p')
     sequence=$(printf '%s\n' "$info" | sed -n 's/.*"sequence":\([0-9]*\).*/\1/p')
+    request_theme=$(printf '%s\n' "$info" | sed -n 's/.*"theme":"\(dark\|light\)".*/\1/p')
+    [ "$request_theme" = dark ] || request_theme=light
     case "$chosen" in
       0) route=android; destination=menu ;;
       1) route=uefi; destination=menu ;;
@@ -102,7 +127,9 @@ piano_quick_status() {
   module_version=$(sed -n 's/^version=//p' "$MODPATH/module.prop")
   printf '%s' "$module_version" | grep -Eq '^[0-9A-Za-z.+_-]{1,64}$' || module_version=unknown
   theme=null
-  if [ ! -d /data/adb/piano-sunuefi/storage/lock ]; then
+  if [ "$request_status" = ok ]; then
+    theme="\"$request_theme\""
+  elif [ ! -d /data/adb/piano-sunuefi/storage/lock ]; then
     mode=$(piano_theme_mode 2>/dev/null) || mode=light
     [ "$mode" = dark ] || mode=light
     theme="\"$mode\""

@@ -22,9 +22,23 @@ def record(sequence=0, target=0, generation=GENERATION):
     return bytes(data)
 
 
-def pages(first=None, second=None):
-    return (record() if first is None else first).ljust(4096, b'\0') + \
-           (record() if second is None else second).ljust(4096, b'\0')
+def theme_record(sequence=0, theme=0, generation=GENERATION):
+    data = bytearray(64)
+    struct.pack_into('<16sIIQII16s8s', data, 0, b'SUNUEFI-THEME1', 1, 64,
+                     sequence, theme, 0, generation, b'\0' * 8)
+    struct.pack_into('<I', data, 36, zlib.crc32(data))
+    return bytes(data)
+
+
+def page(data=None, theme=None):
+    block = bytearray((record() if data is None else data).ljust(4096, b'\0'))
+    if theme is not None:
+        block[128:192] = theme
+    return bytes(block)
+
+
+def pages(first=None, second=None, first_theme=None, second_theme=None):
+    return page(first, first_theme) + page(second, second_theme)
 
 
 class HostNativeReqWriter:
@@ -54,6 +68,8 @@ class BootRequestTests(unittest.TestCase):
         cls.lib = ctypes.CDLL(str(cls.base / 'request.so'))
         cls.lib.PianoBootRequestSelect.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
         cls.lib.PianoBootRequestSelect.restype = ctypes.c_uint
+        cls.lib.PianoBootRequestSelectTheme.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        cls.lib.PianoBootRequestSelectTheme.restype = ctypes.c_uint
         cls.lib.PianoBootRequestCrc32.argtypes = [ctypes.c_void_p]
         cls.lib.PianoBootRequestCrc32.restype = ctypes.c_uint32
 
@@ -68,6 +84,10 @@ class BootRequestTests(unittest.TestCase):
                                                 ctypes.create_string_buffer(generation))
         self.assertEqual(before, buffer.raw)
         return result
+
+    def theme(self, data, generation=GENERATION):
+        return self.lib.PianoBootRequestSelectTheme(ctypes.create_string_buffer(data),
+                                                    ctypes.create_string_buffer(generation))
 
     def test_crc_agrees_with_host_reference_and_ignores_stored_crc(self):
         for target in range(4):
@@ -94,6 +114,33 @@ class BootRequestTests(unittest.TestCase):
         self.assertEqual(self.select(pages(record(5, 1), record(5, 2))), 0)
         self.assertEqual(self.select(pages(record(5, 3), record(5, 3))), 3)
         self.assertEqual(self.select(pages(record(5, 0), record(5, 3))), 0)
+
+    def test_theme_defaults_light_and_follows_highest_valid_sequence(self):
+        self.assertEqual(self.theme(pages()), 0)
+        dark = page(record(7, 2), theme_record(7, 1))
+        light = page(record(6, 1), theme_record(6, 0))
+        self.assertEqual(self.theme(dark + light), 1)
+        self.assertEqual(self.theme(light + dark), 1)
+        self.assertEqual(self.theme(page(record(7, 2)) + light), 0)
+
+    def test_theme_sidecar_must_match_sequence_generation_crc_and_range(self):
+        valid = bytearray(page(record(8, 2), theme_record(8, 1)))
+        self.assertEqual(self.theme(bytes(valid)), 1)
+        for offset in (0, 16, 20, 24, 32, 36, 40, 56):
+            bad = bytearray(valid)
+            bad[128 + offset] ^= 1
+            self.assertEqual(self.theme(bytes(bad)), 0, hex(offset))
+        bad = bytearray(valid)
+        struct.pack_into('<I', bad, 128 + 32, 2)
+        struct.pack_into('<I', bad, 128 + 36, 0)
+        struct.pack_into('<I', bad, 128 + 36, zlib.crc32(bad[128:192]))
+        self.assertEqual(self.theme(bytes(bad)), 0)
+
+    def test_equal_sequence_theme_conflict_falls_back_light(self):
+        first = page(record(5, 3), theme_record(5, 1))
+        second = page(record(5, 3), theme_record(5, 0))
+        self.assertEqual(self.select(first + second), 3)
+        self.assertEqual(self.theme(first + second), 0)
 
     def test_malformed_record_does_not_mask_valid_other_page(self):
         good = record(3, 2)
