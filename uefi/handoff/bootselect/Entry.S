@@ -72,6 +72,8 @@ _start:
   bl PianoBootSelectTrace
 .Ltrace_uefi_done:
   mov x0, x22
+  mov x1, x19
+  mov x2, x20
   bl PianoEarlyDrawSplash
   movz x21, #0xf100
   movk x21, #0xa7ff, lsl #16

@@ -32,7 +32,7 @@ int PianoEarlySplashAllowed(const void *Fdt);
 int PianoBootSelectSplashFromFdt(const void *Fdt, size_t Available);
 int PianoBootSelectKeysFromFdt(const void *Fdt, size_t Available);
 int PianoEarlyKeysAllowed(const void *Fdt);
-void PianoEarlyDrawSplash(const void *Fdt);
+void PianoEarlyDrawSplash(const void *Fdt, uint64_t Base, const PIANO_BOOT_SELECT_META *Meta);
 unsigned PianoEarlyChoose(const void *Fdt, unsigned DefaultTarget, unsigned Theme);
 void PianoBootSelectCleanPoC(void *Start, uint64_t Bytes);
 #endif
