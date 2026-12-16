@@ -97,7 +97,7 @@ VOID PianoEarlyDrawSplash(CONST VOID *Fdt) {
 // Exported for a host-rendered preview of the exact framebuffer drawing code.
 VOID PianoEarlyDrawChoiceTheme(unsigned Target,unsigned Seconds,int HaveKeys,int Initial,unsigned Theme) {
   int Dark=Theme==PIANO_BOOT_REQUEST_THEME_DARK;
-  UINT32 Bg=Dark?0x101413:0xFAFDFB;
+  UINT32 Bg=Dark?0x101413:0xFFFFFF;
   UINT32 Title=Dark?0xBEC9C5:0x56605E;
   UINT32 RowBorderOn=Dark?0x55DBC7:0x2EBFAC;
   UINT32 RowFillOn=Dark?0x005047:0xD8F4ED;

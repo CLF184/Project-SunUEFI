@@ -246,8 +246,9 @@ UKI 内含内核、initramfs、DTB 和参数，systemd-stub 调用 Linux EFI stu
 从 BOOT 请求页的 `SUNUEFI-THEME1` 记录读取主题；SimpleInit 从
 `sunuefi_esp/sunuefi/simpleinit.uefi.cfg` 中的 `gui.dark` 读取，WebUI 切换时由
 原生工具同步写入两处。配色由 WebUI
-主色 `#167d70` 经 Material 3 角色色值派生，浅色使用背景 `#fafdfb`、卡片
-`#ffffff`、正文 `#191c1b`、主色 `#006b5f`、错误色 `#ba1a1a`；深色使用背景
+主色 `#167d70` 经 Material 3 角色色值派生，浅色使用背景 `#fafdfb`（早期选择器
+沿用白色 `#ffffff` 以衔接启动画面）、卡片 `#ffffff`、正文 `#191c1b`、主色
+`#006b5f`、错误色 `#ba1a1a`；深色使用背景
 `#101413`、卡片 `#191c1b`、正文 `#e0e3e1`、主色 `#55dbc7`、错误色 `#ffb4ab`。
 这些成对颜色的最低对比度为 `5.73:1`，正文和主要控件不低于 WCAG 2.2 AA 的
 `4.5:1`。构建时 `tools/prepare_product_ui.py` 将色值写入 LVGL 默认主题和
