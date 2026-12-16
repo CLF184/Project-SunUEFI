@@ -87,12 +87,12 @@ STATIC VOID Text(CONST CHAR8 *String,UINT32 X,UINT32 Y,UINT32 Scale,UINT32 Rgb) 
   }
 }
 
-VOID PianoEarlyDrawSplash(CONST VOID *Fdt,UINT64 Base,CONST PIANO_BOOT_SELECT_META *M) {
+VOID PianoEarlyDrawSplash(CONST VOID *Fdt,uint64_t Base,CONST PIANO_BOOT_SELECT_META *M) {
   UINT32 Theme=PIANO_BOOT_REQUEST_THEME_LIGHT;
   if(M){
     UINT64 Pages=(M->OriginalImageSize+4095ULL)&~4095ULL;
     if(Pages<=M->SelectorOffset && PIANO_BOOT_REQUEST_PAGES_BYTES<=M->SelectorOffset-Pages)
-      Theme=PianoBootRequestSelectTheme((const void *)(UINTPTR)(Base+Pages),M->AppSha256);
+      Theme=PianoBootRequestSelectTheme((const void *)(uintptr_t)(Base+Pages),M->AppSha256);
   }
   if(!CanDraw(Fdt))return;
   DrawBrand(Theme);
