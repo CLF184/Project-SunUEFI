@@ -334,6 +334,37 @@ hook(SI+'src/gui/interface/core/bootmenu.c', '\tbm->btn=lv_draw_button(bm->scr,_
      '\tlv_obj_add_event_cb(bm->scr,bootmenu_remove_auto_boot_cb,LV_EVENT_PRESSED,bm);\n')
 hook(SI+'src/gui/SimpleInitGUI.inf', '  interface/core/bootmenu.c\n',
      '  interface/core/bootmenu.c\n  interface/core/piano_bootmenu.c\n')
+# Material-derived palettes shared with the Android WebUI theme.
+hook(SI+'src/gui/gui_init.c', '''	// set current fonts and themes
+	lv_theme_t*th=lv_theme_default_init(
+		lv_disp_get_default(),
+		lv_palette_main(LV_PALETTE_BLUE),
+		lv_palette_main(LV_PALETTE_RED),
+		gui_dark,gui_font
+	);''', '''	// set current fonts and themes
+	lv_theme_t*th=lv_theme_default_init(
+		lv_disp_get_default(),
+		lv_color_hex(gui_dark?0x55dbc7:0x006b5f),
+		lv_color_hex(gui_dark?0xffb4ab:0xba1a1a),
+		gui_dark,gui_font
+	);''')
+hook(SI+'libs/lvgl/src/extra/themes/default/lv_theme_default.c',
+     '''#define LIGHT_COLOR_SCR        lv_palette_lighten(LV_PALETTE_GREY, 4)
+#define LIGHT_COLOR_CARD       lv_color_white()
+#define LIGHT_COLOR_TEXT       lv_palette_darken(LV_PALETTE_GREY, 4)
+#define LIGHT_COLOR_GREY       lv_palette_lighten(LV_PALETTE_GREY, 2)
+#define DARK_COLOR_SCR         lv_color_hex(0x15171A)
+#define DARK_COLOR_CARD        lv_color_hex(0x282b30)
+#define DARK_COLOR_TEXT        lv_palette_lighten(LV_PALETTE_GREY, 5)
+#define DARK_COLOR_GREY        lv_color_hex(0x2f3237)''',
+     '''#define LIGHT_COLOR_SCR        lv_color_hex(0xfafdfb)
+#define LIGHT_COLOR_CARD       lv_color_white()
+#define LIGHT_COLOR_TEXT       lv_color_hex(0x191c1b)
+#define LIGHT_COLOR_GREY       lv_color_hex(0xdae5e1)
+#define DARK_COLOR_SCR         lv_color_hex(0x101413)
+#define DARK_COLOR_CARD        lv_color_hex(0x191c1b)
+#define DARK_COLOR_TEXT        lv_color_hex(0xe0e3e1)
+#define DARK_COLOR_GREY        lv_color_hex(0x272b2a)''')
 hook(SI+'src/gui/interface/core/bootmenu.c',
      '\t\tfor(size_t i=0;cs[i];i++)bootmenu_add(bm,cs[i]);',
      '\t\tpiano_bootmenu_sort(cs);\n\t\tfor(size_t i=0;cs[i];i++)bootmenu_add(bm,cs[i]);')

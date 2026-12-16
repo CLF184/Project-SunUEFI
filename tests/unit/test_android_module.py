@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -309,6 +310,42 @@ class AndroidModuleTests(unittest.TestCase):
         (folder / 'sunuefi_root').touch()
         self.assertEqual(self.shell('piano_partition_state "' + str(folder) + '"').stdout.strip(), 'existing')
 
+    def test_theme_config_roundtrip_preserves_other_settings(self):
+        cfg = self.base / 'sunuefi' / 'simpleinit.uefi.cfg'
+        cfg.parent.mkdir()
+        cfg.write_bytes(b'# keep\r\ngui.dpi = 600\r\ngui.dark = true\r\nboot.timeout = 5\r\n')
+        def run(body):
+            return self.shell(body)
+        self.assertEqual(run('piano_theme_file_mode "' + cfg.as_posix() + '"').stdout.strip(), 'dark')
+        result = run('piano_theme_write_file "' + cfg.as_posix() + '" light')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = cfg.read_text(encoding='utf-8')
+        self.assertIn('# keep\n', text)
+        self.assertIn('gui.dpi = 600\n', text)
+        self.assertIn('boot.timeout = 5\n', text)
+        self.assertEqual(text.count('gui.dark ='), 1)
+        self.assertIn('gui.dark = false\n', text)
+        self.assertEqual(run('piano_theme_file_mode "' + cfg.as_posix() + '"').stdout.strip(), 'light')
+
+        nested = self.base / 'nested' / 'simpleinit.uefi.cfg'
+        nested.parent.mkdir()
+        nested.write_bytes(b'gui {\n dark = true\n}\nboot.timeout = 5\n')
+        self.assertEqual(run('piano_theme_file_mode "' + nested.as_posix() + '"').stdout.strip(), 'dark')
+        result = run('piano_theme_write_file "' + nested.as_posix() + '" light')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('gui {\n dark = true\n}\n', nested.read_text(encoding='utf-8'))
+        self.assertTrue(nested.read_text(encoding='utf-8').endswith('gui.dark = false\n'))
+        self.assertEqual(run('piano_theme_file_mode "' + nested.as_posix() + '"').stdout.strip(), 'light')
+
+        created = self.base / 'created' / 'simpleinit.uefi.cfg'
+        invalid = run('piano_theme_write_file "' + created.as_posix() + '" auto')
+        self.assertEqual(invalid.returncode, 2)
+        self.assertFalse(created.exists())
+        result = run('piano_theme_write_file "' + created.as_posix() + '" dark')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('gui.dark = true\n', created.read_text(encoding='utf-8'))
+        self.assertEqual(run('piano_theme_file_mode "' + created.as_posix() + '"').stdout.strip(), 'dark')
+
     def test_action_without_tool_is_readonly_status_and_request_refused(self):
         script = mod.ROOT / 'android/module/action.sh'
         env = {**os.environ, 'PIANO_LANG': 'zh'}
@@ -345,6 +382,7 @@ class AndroidModuleTests(unittest.TestCase):
                 ['storage-plan','create','$(id)'], ['storage-select','esp','3b6964','-1'],
                 ['storage-plan','flash'], ['storage-plan','flash','none'],
                 ['storage-plan','flash','esp;id'], ['storage-plan','flash','32'],
+                ['theme-set','auto'], ['theme-set','dark','extra'],
                 ['confirm-bootloader']]) await assert.rejects(m.nativeAction(...args));
             assert.equal(calls,1);
             const bootCommands=[];
@@ -369,6 +407,13 @@ class AndroidModuleTests(unittest.TestCase):
             }
             assert.deepEqual(planned,['esp','root','both'].map(scope=>
               '/system/bin/sh /data/adb/modules/piano_sunuefi/action.sh storage-plan flash '+scope));
+            const themes=[];
+            window.ksu.exec=(command,_options,callback)=>{
+              themes.push(command);
+              window[callback](0,JSON.stringify({theme:'dark',stored:true}),'');
+            };
+            assert.deepEqual(await m.nativeAction('theme-set','dark'),{theme:'dark',stored:true});
+            assert.deepEqual(themes,['/system/bin/sh /data/adb/modules/piano_sunuefi/action.sh theme-set dark']);
             window.ksu.exec=(_command,_options,callback)=>window[callback](1,'','已按音量上取消，尚未写入。');
             await assert.rejects(m.nativeAction('reinstall'),/音量上取消/);
           }
@@ -376,6 +421,38 @@ class AndroidModuleTests(unittest.TestCase):
         """
         result = subprocess.run(['node', '-e', body, str(model)], capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr.decode())
+        html = (mod.ROOT / 'android/module/webroot/index.html').read_text(encoding='utf-8')
+        style = (mod.ROOT / 'android/module/webroot/style.css').read_text(encoding='utf-8')
+        self.assertIn('id="theme" class="theme-toggle"', html)
+        self.assertIn('[data-theme="dark"]', style)
+        self.assertIn('--bg:#101413', style)
+        self.assertIn('--accent:#55dbc7', style)
+        def tokens(selector):
+            block = style[style.index(selector):]
+            block = block[:block.index('}')]
+            return dict(re.findall(r'--([a-z0-9-]+):\s*(#[0-9a-fA-F]{3,6});', block))
+        def luminance(value):
+            value = value[1:]
+            if len(value) == 3:
+                value = ''.join(ch * 2 for ch in value)
+            channels = [int(value[i:i+2], 16) / 255 for i in (0, 2, 4)]
+            channels = [v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in channels]
+            return .2126 * channels[0] + .7152 * channels[1] + .0722 * channels[2]
+        def contrast(left, right):
+            high, low = sorted((luminance(left), luminance(right)), reverse=True)
+            return (high + .05) / (low + .05)
+        pairs = (('text','bg'), ('text','surface'), ('text','surface-muted'),
+                 ('muted','surface'), ('muted','surface-muted'),
+                 ('on-accent-muted','accent-soft'), ('on-accent-muted','accent-soft-2'),
+                 ('accent-ink','accent-soft'), ('on-primary','primary-start'),
+                 ('danger-ink','danger-soft'), ('danger','bg'),
+                 ('nav-text','nav-bg'), ('rail-text','nav-bg'),
+                 ('accent','surface-muted'), ('accent','surface'))
+        for name, selector in (('light', ':root {'), ('dark', '[data-theme="dark"] {')):
+            palette = tokens(selector)
+            for foreground, background in pairs:
+                with self.subTest(theme=name, pair=foreground + '/' + background):
+                    self.assertGreaterEqual(contrast(palette[foreground], palette[background]), 4.5)
 
 
 if __name__ == '__main__':

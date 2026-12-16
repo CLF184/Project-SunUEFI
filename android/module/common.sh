@@ -208,6 +208,64 @@ piano_current_identity() {
   fi
   return 0
 }
+piano_theme_file_mode() (
+  file=${1:-}
+  [ -n "$file" ] && [ -r "$file" ] || { echo light; return 0; }
+  value=$(awk '
+    {
+      line = $0
+      sub(/\r$/, "", line)
+      sub(/^[ \t]*/, "", line)
+      sub(/[ \t]*$/, "", line)
+      if (line ~ /^#/ || line ~ /^\/\//) next
+      if (line == "gui {") { in_gui = 1; next }
+      if (in_gui && line == "}") { in_gui = 0; next }
+      if (line ~ /^gui\.dark[ \t]*=/) {
+        value = line
+      } else if (in_gui && line ~ /^dark[ \t]*=/) {
+        value = line
+      } else {
+        next
+      }
+      sub(/^[^=]*=[ \t]*/, "", value)
+      sub(/[ \t]*$/, "", value)
+      if (value ~ /^".*"$/ || (substr(value,1,1) == sprintf("%c",39) && substr(value,length(value),1) == sprintf("%c",39)))
+        value = substr(value,2,length(value)-2)
+      last = tolower(value)
+    }
+    END { print last }
+  ' "$file" 2>/dev/null) || { echo light; return 0; }
+  case "$value" in true|yes|on|1) echo dark ;; *) echo light ;; esac
+)
+
+piano_theme_write_file() (
+  file=${1:-}; mode=${2:-}
+  case "$mode" in light) value=false ;; dark) value=true ;; *) return 2 ;; esac
+  [ -n "$file" ] || return 2
+  case "$file" in
+    */*) dir=${file%/*}; [ -n "$dir" ] || dir=/ ;;
+    *) dir=. ;;
+  esac
+  mkdir -p "$dir" || return 1
+  tmp="$dir/.simpleinit.uefi.cfg.tmp.$$"
+  rm -f "$tmp" || return 1
+  if [ -f "$file" ]; then
+    awk '/^[ \t]*gui\.dark[ \t]*=/ { next } { print }' "$file" > "$tmp" ||
+      { rm -f "$tmp"; return 1; }
+  else
+    printf '%s\n' '# -*- coding: utf-8 -*-' '##' \
+      '## Simple Init Configuration Store For UEFI' '##' '' > "$tmp" ||
+      { rm -f "$tmp"; return 1; }
+  fi
+  printf 'gui.dark = %s\n' "$value" >> "$tmp" || { rm -f "$tmp"; return 1; }
+  chmod 0600 "$tmp" 2>/dev/null || :
+  [ "$(piano_theme_file_mode "$tmp")" = "$mode" ] || { rm -f "$tmp"; return 1; }
+  sync 2>/dev/null || :
+  if ! mv -f "$tmp" "$file"; then rm -f "$tmp"; return 1; fi
+  sync 2>/dev/null || :
+  [ "$(piano_theme_file_mode "$file")" = "$mode" ]
+)
+
 piano_check_payload() {
   [ "$PIANO_POLICY_SCHEMA" = 1 ] && [ "$PIANO_INTERFACE_VERSION" = 1 ] &&
   [ "$PIANO_DEVICE_PASSTHROUGH_VERIFIED" = true ] &&

@@ -22,11 +22,14 @@ Object.assign(strings.en, {
   installKeyPrompt:'After continuing, follow the prompt to press and release Volume Down three times within 30 seconds. Volume Up or a timeout cancels without writing BOOT.',
   installBothKeyPrompt:'After continuing, separate prompts confirm bootloader unlock and boot verification data. For each prompt, press and release Volume Down three times within 30 seconds. Volume Up or a timeout cancels without writing BOOT.'
 });
+Object.assign(strings.zh, {themeDark:'深色模式',themeLight:'浅色模式',themeToDark:'切换为深色模式',themeToLight:'切换为浅色模式'});
+Object.assign(strings.en, {themeDark:'Dark mode',themeLight:'Light mode',themeToDark:'Switch to dark mode',themeToLight:'Switch to light mode'});
 let counter = 0;
 function nativeAction(action, target, extra, bytes) {
   let valid = ['quick-status','status','reinstall','storage-status','storage-reboot'].includes(action) && !target && !extra;
   if (action === 'save') valid = canSaveTarget(target) && !extra && !bytes;
   if (action === 'reboot') valid = ['normal','recovery'].includes(target) && !extra && !bytes;
+  if (action === 'theme-set') valid = ['light','dark'].includes(target) && !extra && !bytes;
   if (action === 'storage-select') valid = ['esp','root'].includes(target) && /^[0-9a-f]{2,2048}$/.test(extra || '') && /^[0-9]{1,13}$/.test(String(bytes || ''));
   if (action === 'storage-plan') valid = target === 'flash' ? ['esp','root','both'].includes(extra) : ['create','resize'].includes(target) ? ['32','64','128','256','512'].includes(String(extra)) : ['delete','delete-return'].includes(target) && !extra;
   if (action === 'storage-execute' || action === 'storage-job') valid = /^[a-zA-Z0-9_-]{1,80}$/.test(target || '') && !extra;
@@ -59,6 +62,8 @@ if (typeof document !== 'undefined') {
   const $ = id => document.getElementById(id);
   let status = null, entries = [], selectedEntry = 'linux', busy = false, selectionChanged = false, messageKey = '';
   let storage = null, storagePlan = null, rootSize = '64', activeTab = 'boot', activeAction = '', activeJob = null, needsStorageReboot = false;
+  let theme = 'light';
+  try { const cached = localStorage.getItem('sunuefi-theme'); if (cached === 'light' || cached === 'dark') theme = cached; } catch (_) {}
   const imageKinds = ['esp','root'];
   const pendingImages = { esp: null, root: null };
   const checkedImages = () => imageKinds.filter(kind => $('update-' + kind).checked);
@@ -77,9 +82,15 @@ if (typeof document !== 'undefined') {
   const destinationName = id => t(id === 'uefi' ? 'menu' : id);
   function say(key, error) { messageKey = key; $('message').textContent = t(key); $('message').classList.toggle('error', !!error); }
   function errorMessage(error) { messageKey = ''; $('message').textContent = error.message || t('failed'); $('message').classList.add('error'); }
+  function renderTheme() {
+    const dark = theme === 'dark', label = t(dark ? 'themeToLight' : 'themeToDark');
+    document.documentElement.dataset.theme = theme;
+    $('theme').setAttribute('aria-label', label);
+    $('theme').setAttribute('title', label);
+  }
   function updateButtons() {
     document.body.classList.toggle('working',busy);
-    for (const id of ['save','restart','check','reinstall','storage-flash','storage-create','storage-resize','storage-delete','choose-esp','choose-root','choose-auxos','storage-reboot']) $(id).setAttribute('aria-busy',String(busy && activeAction === id));
+    for (const id of ['theme','save','restart','check','reinstall','storage-flash','storage-create','storage-resize','storage-delete','choose-esp','choose-root','choose-auxos','storage-reboot']) $(id).setAttribute('aria-busy',String(busy && activeAction === id));
     const ready = status && status.wrapped && (status.owned === true || status.state_available === true) && status.owned !== false;
     const target = selectedTarget(), recovery = target === 'recovery';
     const changed = target !== bootTargets[status?.request_target ?? 0];
@@ -89,6 +100,7 @@ if (typeof document !== 'undefined') {
     $('remember').textContent = t(recovery ? 'recoveryHint' : ready && changed ? 'saveFirst' : 'remember');
     $('check').disabled = busy;
     $('reinstall').disabled = busy;
+    $('theme').disabled = busy;
     $('entry-group').hidden = route() !== 'uefi';
     const caps = storage && storage.capabilities || {};
     for (const op of ['flash','create','resize','delete']) {
@@ -131,6 +143,11 @@ if (typeof document !== 'undefined') {
   }
   function show(current, quick) {
     status = quick ? current : {...status, ...current};
+    if (current.theme === 'light' || current.theme === 'dark') {
+      theme = current.theme;
+      try { localStorage.setItem('sunuefi-theme', theme); } catch (_) {}
+      renderTheme();
+    }
     if (quick) entries = (current.entries || []).filter(item => item.available && ['uefi','linux','setup'].includes(item.id)).sort((a,b) => (a.id === 'linux' ? -1 : b.id === 'linux' ? 1 : 0));
     if (!selectionChanged) {
       const target = status.request_target ?? 0;
@@ -145,6 +162,7 @@ if (typeof document !== 'undefined') {
     document.querySelectorAll('[data-i18n]').forEach(element => { element.textContent = t(element.dataset.i18n); });
     $('language').textContent = language === 'en' ? '中文' : 'EN';
     $('language').setAttribute('aria-label', language === 'en' ? '切换为中文' : 'Switch to English');
+    renderTheme();
     if (status) { renderEntries(); renderHealth(); renderDetails(); }
     updateButtons();
     if (messageKey) say(messageKey, $('message').classList.contains('error'));
@@ -310,6 +328,19 @@ if (typeof document !== 'undefined') {
     $('storage-dialog').close(); busy = true; activeAction = 'storage-' + storagePlan.operation; updateButtons(); say('storageRunning');
     try { const result = await nativeAction('storage-execute',storagePlan.plan_id); storagePlan = null; activeJob = result.job_id; await pollStorage(activeJob); }
     catch (error) { storagePlan = null; busy = false; errorMessage(error); updateButtons(); }
+  });
+  $('theme').addEventListener('click', async () => {
+    if (busy) return;
+    const next = theme === 'dark' ? 'light' : 'dark';
+    busy = true; activeAction = 'theme'; say(''); updateButtons();
+    try {
+      const result = await nativeAction('theme-set', next);
+      if (result.theme !== next || result.stored !== true) throw new Error(t('invalid'));
+      theme = next;
+      try { localStorage.setItem('sunuefi-theme', theme); } catch (_) {}
+      renderTheme();
+    } catch (error) { errorMessage(error); }
+    finally { busy = false; updateButtons(); }
   });
   $('language').addEventListener('click', () => { language = language === 'en' ? 'zh' : 'en'; try { localStorage.setItem('sunuefi-language',language); } catch (_) {} translate(); });
   document.querySelectorAll('input[name="route"]').forEach(input => input.addEventListener('change', () => { selectionChanged = true; updateButtons(); }));

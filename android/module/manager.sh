@@ -15,7 +15,7 @@ case "$operation" in
  save|reboot) [ "$#" -eq 2 ] || exit 2 ;;
 esac
 case "$operation" in
- save|reboot|reinstall)
+ save|reboot|reinstall|theme-set)
   [ ! -d /data/adb/piano-sunuefi/storage/lock ] || {
    echo '存储操作正在进行，请完成后再更改启动设置或重启。' >&2; exit 1;
   } ;;
@@ -32,6 +32,35 @@ piano_installed_linux() (
   mount -t vfat -o ro,nosuid,nodev,noexec "$esp" "$dir" 2>/dev/null || exit 2
   mounted=true
   piano_esp_linux_present "$dir"
+)
+
+piano_theme_mode() (
+  esp=$(piano_find_esp 2>/dev/null) || { echo light; return 0; }
+  dir=$(mktemp -d "$MODPATH/.esp-theme.XXXXXX" 2>/dev/null) || { echo light; return 0; }
+  mounted=false
+  trap '[ "$mounted" = false ] || umount "$dir" 2>/dev/null || :; rmdir "$dir" 2>/dev/null || :' EXIT HUP INT TERM
+  mount -t vfat -o ro,nosuid,nodev,noexec "$esp" "$dir" 2>/dev/null || exit 1
+  mounted=true
+  piano_theme_file_mode "$dir/sunuefi/simpleinit.uefi.cfg"
+)
+
+piano_theme_set() (
+  mode=${1:-}
+  case "$mode" in light|dark) ;; *) exit 2 ;; esac
+  esp=$(piano_find_esp 2>/dev/null) || {
+    echo '未找到 SunUEFI 启动分区，无法保存开机菜单主题。' >&2; exit 1; }
+  dir=$(mktemp -d "$MODPATH/.esp-theme.XXXXXX" 2>/dev/null) || {
+    echo '无法创建主题设置临时目录。' >&2; exit 1; }
+  mounted=false
+  trap '[ "$mounted" = false ] || umount "$dir" 2>/dev/null || :; rmdir "$dir" 2>/dev/null || :' EXIT HUP INT TERM
+  mount -t vfat -o rw,nosuid,nodev,uid=0,gid=0,fmask=0077,dmask=0077,context=u:object_r:system_file:s0 "$esp" "$dir" 2>/dev/null || {
+    echo '无法写入 SunUEFI 启动分区。' >&2; exit 1; }
+  mounted=true
+  piano_theme_write_file "$dir/sunuefi/simpleinit.uefi.cfg" "$mode" || {
+    echo '开机菜单主题保存失败。' >&2; exit 1; }
+  umount "$dir" || { echo '启动分区未能安全卸载。' >&2; exit 1; }
+  mounted=false
+  printf '{"theme":"%s","stored":true}\n' "$mode"
 )
 
 piano_quick_status() {
@@ -72,8 +101,14 @@ piano_quick_status() {
   [ "$wrapped" = true ] || [ "$(getprop ro.boot.flash.locked)" = 0 ] || confirm_bootloader=true
   module_version=$(sed -n 's/^version=//p' "$MODPATH/module.prop")
   printf '%s' "$module_version" | grep -Eq '^[0-9A-Za-z.+_-]{1,64}$' || module_version=unknown
-  printf '{"operation":"quick-status","route":"%s","destination":"%s","wrapped":%s,"state_available":%s,"linux_available":%s,"linux_checked":%s,"slot":"%s","request_status":"%s","request_target":%s,"request_sequence":%s,"setup_available":false,"read_only":true,"bootloader_confirm_required":%s,"module_version":"%s","entries":%s}\n' \
-    "$route" "$destination" "$wrapped" "$state_available" "$linux_available" "$linux_checked" "$slot" "$request_status" "$chosen" "$sequence" "$confirm_bootloader" "$module_version" "$entries"
+  theme=null
+  if [ ! -d /data/adb/piano-sunuefi/storage/lock ]; then
+    mode=$(piano_theme_mode 2>/dev/null) || mode=light
+    [ "$mode" = dark ] || mode=light
+    theme="\"$mode\""
+  fi
+  printf '{"operation":"quick-status","route":"%s","destination":"%s","wrapped":%s,"state_available":%s,"linux_available":%s,"linux_checked":%s,"slot":"%s","request_status":"%s","request_target":%s,"request_sequence":%s,"setup_available":false,"read_only":true,"bootloader_confirm_required":%s,"module_version":"%s","theme":%s,"entries":%s}\n' \
+    "$route" "$destination" "$wrapped" "$state_available" "$linux_available" "$linux_checked" "$slot" "$request_status" "$chosen" "$sequence" "$confirm_bootloader" "$module_version" "$theme" "$entries"
 }
 
 case "$operation" in
@@ -111,6 +146,9 @@ case "$operation" in
   exec /system/bin/sh "$MODPATH/storage-operations.sh" job "$target" ;;
  quick-status)
   piano_quick_status ;;
+ theme-set)
+  [ "$#" -eq 2 ] || exit 2
+  piano_theme_set "$target" ;;
  summary)
   info=$(piano_quick_status)
   language=${PIANO_LANG:-$(getprop persist.sys.locale)}

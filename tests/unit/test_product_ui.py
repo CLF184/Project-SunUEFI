@@ -119,6 +119,16 @@ class ProductUiTests(unittest.TestCase):
                 snapshot={p:p.read_bytes()for p in root.rglob('*')if p.is_file()}
                 with self.assertRaises(ValueError):prepare.prepare(root,apply=True,check_pins=False)
                 self.assertEqual(snapshot,{p:p.read_bytes()for p in root.rglob('*')if p.is_file()})
+    def test_simpleinit_theme_tokens_match_webui_palette(self):
+        with tempfile.TemporaryDirectory(prefix='piano-theme-ui-') as out:
+            root=self.fixture(out)
+            prepare.prepare(root,apply=True,check_pins=False)
+            gui=(root/(prepare.SI+'src/gui/gui_init.c')).read_text()
+            theme=(root/(prepare.SI+'libs/lvgl/src/extra/themes/default/lv_theme_default.c')).read_text()
+            for value in ('0x006b5f','0xba1a1a','0x55dbc7','0xffb4ab'):
+                self.assertIn(value,gui)
+            for value in ('0xfafdfb','0x191c1b','0xdae5e1','0x101413','0xe0e3e1','0x272b2a'):
+                self.assertIn(value,theme)
     def test_actual_source_normal_cleanup(self):
         with tempfile.TemporaryDirectory(prefix='piano-product-ui-')as out:
             # Pinned upstream files, the recorded firmware patches, then the hooks, as the build does

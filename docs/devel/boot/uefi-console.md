@@ -242,6 +242,15 @@ UKI 内含内核、initramfs、DTB 和参数，systemd-stub 调用 Linux EFI stu
 通用工具。菜单内的 Linux、设置、Shell 与重启动作交给同一个驻留核心处理，
 不会为每个页面重新创建 USB 或存储服务。
 
+菜单和 Android WebUI 共用 `gui.dark` 选择：缺省为浅色，存在
+`sunuefi_esp/sunuefi/simpleinit.uefi.cfg` 中的布尔值后按其绘制。配色由 WebUI
+主色 `#167d70` 经 Material 3 角色色值派生，浅色使用背景 `#fafdfb`、卡片
+`#ffffff`、正文 `#191c1b`、主色 `#006b5f`、错误色 `#ba1a1a`；深色使用背景
+`#101413`、卡片 `#191c1b`、正文 `#e0e3e1`、主色 `#55dbc7`、错误色 `#ffb4ab`。
+这些成对颜色的最低对比度为 `5.73:1`，正文和主要控件不低于 WCAG 2.2 AA 的
+`4.5:1`。构建时 `tools/prepare_product_ui.py` 将色值写入 LVGL 默认主题和
+SimpleInit 主题初始化；WebUI 只保存 `gui.dark`，不修改开机流程或启动选择。
+
 菜单顺序使用 `boot.configs.<入口>.order` 整数。
 `tools/prepare_simpleinit.py` 负责配置与保存路径，
 `tools/prepare_product_ui.py` 负责动作分发和上游 EFI 文件扫描适配。
