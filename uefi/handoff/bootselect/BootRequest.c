@@ -1,11 +1,14 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 #include "BootRequest.h"
-#include <string.h>
 
 static uint32_t Le32(const uint8_t *P) {
   return (uint32_t)P[0] | ((uint32_t)P[1] << 8) | ((uint32_t)P[2] << 16) | ((uint32_t)P[3] << 24);
 }
 static uint64_t Le64(const uint8_t *P) { return Le32(P) | ((uint64_t)Le32(P + 4) << 32); }
+static int Equal(const uint8_t *A, const uint8_t *B, unsigned N) {
+  for (unsigned I = 0; I < N; ++I) if (A[I] != B[I]) return 0;
+  return 1;
+}
 
 uint32_t PianoBootRequestCrc32(const void *Record) {
   const uint8_t *P = Record;
@@ -29,11 +32,11 @@ typedef struct {
 static int ValidTheme(const uint8_t *P, const uint8_t Generation[16], uint64_t Sequence, unsigned *Theme) {
   static const uint8_t Magic[16] = "SUNUEFI-THEME1";
   unsigned I;
-  if (memcmp(P, Magic, sizeof(Magic)) || Le32(P + 16) != 1 ||
+  if (!Equal(P, Magic, sizeof(Magic)) || Le32(P + 16) != 1 ||
       Le32(P + 20) != PIANO_BOOT_REQUEST_RECORD_BYTES ||
       Le64(P + 24) != Sequence || Le32(P + 32) > PIANO_BOOT_REQUEST_THEME_DARK ||
       Le32(P + 36) != PianoBootRequestCrc32(P) ||
-      memcmp(P + 40, Generation, 16)) return 0;
+      !Equal(P + 40, Generation, 16)) return 0;
   for (I = 56; I < PIANO_BOOT_REQUEST_RECORD_BYTES; ++I)
     if (P[I]) return 0;
   *Theme = Le32(P + 32);

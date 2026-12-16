@@ -152,7 +152,7 @@ class BootRequestTests(unittest.TestCase):
                 self.assertEqual(self.select(pages(bytes(bad), bytes(bad))), 0)
 
     def test_recomputed_crc_cannot_allow_bad_version_size_reserved_or_range(self):
-        for offset, value in ((16, 2), (20, 63), (32, 4), (56, 1)):
+        for offset, value in ((16, 2), (20, 63), (32, 5), (56, 1)):
             with self.subTest(offset=offset):
                 bad = bytearray(record(4, 1));struct.pack_into('<I', bad, offset, value)
                 struct.pack_into('<I', bad, 36, 0);struct.pack_into('<I', bad, 36, zlib.crc32(bad))
