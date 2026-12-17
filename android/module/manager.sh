@@ -34,12 +34,19 @@ piano_installed_linux() (
   piano_esp_linux_present "$dir"
 )
 
+piano_theme_mount_ro() (
+  if mount -t vfat -o ro,nosuid,nodev,noexec "$1" "$2" 2>/dev/null; then
+    return 0
+  fi
+  mount -t vfat -o ro,nosuid,nodev,noexec,context=u:object_r:system_file:s0 "$1" "$2" 2>/dev/null
+)
+
 piano_theme_mode() (
   esp=$(piano_find_esp 2>/dev/null) || { echo light; return 0; }
   dir=$(mktemp -d "$MODPATH/.esp-theme.XXXXXX" 2>/dev/null) || { echo light; return 0; }
   mounted=false
   trap '[ "$mounted" = false ] || umount "$dir" 2>/dev/null || :; rmdir "$dir" 2>/dev/null || :' EXIT HUP INT TERM
-  mount -t vfat -o ro,nosuid,nodev,noexec "$esp" "$dir" 2>/dev/null || exit 1
+  piano_theme_mount_ro "$esp" "$dir" || exit 1
   mounted=true
   piano_theme_file_mode "$dir/sunuefi/simpleinit.uefi.cfg"
 )
@@ -116,7 +123,7 @@ piano_quick_status() {
   if info=$("$request" status --device "$bootdev" 2>/dev/null); then
     chosen=$(printf '%s\n' "$info" | sed -n 's/.*"target":\([0-4]\).*/\1/p')
     sequence=$(printf '%s\n' "$info" | sed -n 's/.*"sequence":\([0-9]*\).*/\1/p')
-    request_theme=$(printf '%s\n' "$info" | sed -n 's/.*"theme":"\(dark\|light\)".*/\1/p')
+    request_theme=$(piano_json_theme "$info")
     [ "$request_theme" = dark ] || request_theme=light
     case "$chosen" in
       0) route=android; destination=menu ;;

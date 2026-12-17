@@ -346,6 +346,24 @@ class AndroidModuleTests(unittest.TestCase):
         self.assertIn('gui.dark = true\n', created.read_text(encoding='utf-8'))
         self.assertEqual(run('piano_theme_file_mode "' + created.as_posix() + '"').stdout.strip(), 'dark')
 
+    def test_quick_status_theme_parser_is_shell_portable(self):
+        cases = (
+            ('{"target":1,"sequence":7,"theme":"dark"}', 'dark'),
+            ('{"target":0,"sequence":2,"theme":"light"}', 'light'),
+            ('{"theme":"dark"}', 'dark'),
+            ('{"theme":null}', 'light'),
+            ('{}', 'light'),
+        )
+        for payload, expected in cases:
+            with self.subTest(payload=payload):
+                run = self.shell("piano_json_theme '" + payload + "'")
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(run.stdout.strip(), expected)
+        manager = (mod.ROOT / 'android/module/manager.sh').read_text(encoding='utf-8')
+        self.assertIn('request_theme=$(piano_json_theme "$info")', manager)
+        self.assertIn('piano_theme_mount_ro "$esp" "$dir"', manager)
+        self.assertNotIn('dark\\|light', manager)
+
     def test_action_without_tool_is_readonly_status_and_request_refused(self):
         script = mod.ROOT / 'android/module/action.sh'
         env = {**os.environ, 'PIANO_LANG': 'zh'}

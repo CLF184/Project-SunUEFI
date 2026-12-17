@@ -208,6 +208,13 @@ piano_current_identity() {
   fi
   return 0
 }
+piano_json_theme() {
+  case ${1:-} in
+    *'"theme":"dark"'*) printf 'dark\n' ;;
+    *) printf 'light\n' ;;
+  esac
+}
+
 piano_theme_file_mode() (
   file=${1:-}
   [ -n "$file" ] && [ -r "$file" ] || { echo light; return 0; }
