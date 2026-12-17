@@ -6,6 +6,8 @@
   LIBRARY_CLASS = DeviceBootManagerLib|DXE_DRIVER
 [Sources]
   ProductBootManagerLib.c
+  ProductHandoffTheme.c
+  ProductHandoffTheme.h
   ProductSplash.c
   ProductSplash.h
   ProductSplashAssets.h

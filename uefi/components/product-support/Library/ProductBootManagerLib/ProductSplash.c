@@ -153,7 +153,3 @@ EFI_STATUS PianoProductDrawSplashTheme(EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop,PIANO_S
   S=Text(&C,mKeysHint,R->HintX,R->KeysY,R->KeysScale,Muted);
 Done:R->Status=S;return S;
 }
-
-EFI_STATUS PianoProductDrawSplash(EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop,PIANO_SPLASH_ALIVE Alive,PIANO_SPLASH_REPORT *R) {
-  return PianoProductDrawSplashTheme(Gop,Alive,R,FALSE);
-}

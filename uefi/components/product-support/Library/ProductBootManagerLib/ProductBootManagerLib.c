@@ -12,6 +12,7 @@
 #include <Library/PianoProductPumpLib.h>
 #include <Guid/EventGroup.h>
 #include "ProductSplash.h"
+#include "ProductHandoffTheme.h"
 
 STATIC volatile BOOLEAN mExited;
 STATIC EFI_EVENT mExitFence;
@@ -39,7 +40,8 @@ EFI_DEVICE_PATH_PROTOCOL **EFIAPI DeviceBootManagerAfterConsole(VOID){
   EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop=NULL;PIANO_SPLASH_REPORT Report={0};
   EFI_STATUS S=EnsureFence();
   if(S==EFI_SUCCESS){S=gBS->LocateProtocol(&gEfiGraphicsOutputProtocolGuid,NULL,(VOID **)&Gop);RequireAlive();}
-  if(S==EFI_SUCCESS)S=PianoProductDrawSplash(Gop,SplashAlive,&Report);
+  if(S==EFI_SUCCESS)S=PianoProductDrawSplashTheme(Gop,SplashAlive,&Report,
+    PianoProductHandoffThemeIsDark((CONST VOID *)(UINTN)0xA7FFF100));
   RequireAlive();
   DEBUG((DEBUG_WARN,"SUNUEFI_PRODUCT_SPLASH status=%r backend=gop-blt vector=1 width=%u height=%u logo=%u calls=%u hint_drawn=%u diagnostic_timer=0\n",
     S,Report.Width,Report.Height,Report.LogoSize,Report.DrawCalls,(UINT32)(S==EFI_SUCCESS)));

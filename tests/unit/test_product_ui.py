@@ -129,6 +129,20 @@ class ProductUiTests(unittest.TestCase):
                 self.assertIn(value,gui)
             for value in ('0xfafdfb','0x191c1b','0xdae5e1','0x101413','0xe0e3e1','0x272b2a'):
                 self.assertIn(value,theme)
+            expected={
+                'src/gui/interface/settings/theme.c':['.show_app=false'],
+                'src/gui/interface/core/splash.c':['lv_obj_set_style_bg_color(scr,real_color,0)',
+                                                  'gui_dark?lv_color_hex(0xe0e3e1):lv_color_hex(0x191c1b)','(void)val'],
+                'src/gui/interface/core/charger.c':['lv_color_hex(0x101413)','lv_color_hex(0xfafdfb)',
+                                                   'lv_color_hex(0xe0e3e1)','lv_color_hex(0x191c1b)'],
+                'src/gui/interface/core/guiapp.c':['lv_obj_get_style_text_color(act->page,LV_PART_MAIN)','LV_OPA_70'],
+                'src/gui/interface/core/sysbar.c':['lv_color_lighten(edit_bg,LV_OPA_20)','0x191c1b'],
+                'src/gui/tools.c':['0x303936','0xd7e1de','0x75f8e3','0x006b5f'],
+                'src/gui/interface/core/snackbar.c':['0x75f8e3','0x00201c','0x173f38','0xecfaf6'],
+            }
+            for relative,values in expected.items():
+                text=(root/(prepare.SI+relative)).read_text()
+                for value in values:self.assertIn(value,text,relative)
     def test_actual_source_normal_cleanup(self):
         with tempfile.TemporaryDirectory(prefix='piano-product-ui-')as out:
             # Pinned upstream files, the recorded firmware patches, then the hooks, as the build does

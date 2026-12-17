@@ -15,6 +15,22 @@ INC=ROOT/'upstream/Mu-Silicium/Mu_Basecore/MdePkg/Include'
 
 
 class ProductSplashTests(unittest.TestCase):
+    def test_handoff_theme_record_and_explicit_theme_calls(self):
+        with tempfile.TemporaryDirectory(prefix='piano-handoff-theme-') as temporary:
+            exe=Path(temporary)/'handoff-theme'
+            subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-fshort-wchar',
+                '-fsanitize=address,undefined','-fno-pie','-no-pie',
+                '-I'+str(INC),'-I'+str(INC/HOST_PROCESSOR_BIND),
+                str(ROOT/'tests/native/PianoHandoffThemeTest.c'),
+                str(LIB/'ProductHandoffTheme.c'),'-o',str(exe)],check=True)
+            run=subprocess.run([str(exe)],capture_output=True,text=True,
+                env={**os.environ,'ASAN_OPTIONS':'detect_leaks=1'})
+            self.assertEqual(run.returncode,0,run.stdout+run.stderr)
+            print(run.stdout.strip())
+        subprocess.run([str(TOOLCHAIN/'bin/clang'),'--target=aarch64-windows-msvc',
+            '-ffreestanding','-fshort-wchar','-fsyntax-only','-Wall','-Wextra','-Werror',
+            '-I'+str(INC),'-I'+str(INC/'AArch64'),str(LIB/'ProductHandoffTheme.c')],check=True)
+
     def test_actual_renderer_preview_and_failure_boundaries(self):
         output=ROOT/'build/previews/product-splash';output.mkdir(parents=True,exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='piano-splash-')as temporary:
@@ -40,10 +56,12 @@ class ProductSplashTests(unittest.TestCase):
 
     def test_actual_inf_bds_hook_and_freshness_inputs(self):
         inf=(LIB/'ProductBootManagerLib.inf').read_text()
-        for name in ('ProductSplash.c','ProductSplash.h','ProductSplashAssets.h','gEfiGraphicsOutputProtocolGuid'):
+        for name in ('ProductHandoffTheme.c','ProductHandoffTheme.h','ProductSplash.c',
+                     'ProductSplash.h','ProductSplashAssets.h','gEfiGraphicsOutputProtocolGuid'):
             self.assertIn(name,inf)
         hook=(LIB/'ProductBootManagerLib.c').read_text()
-        self.assertIn('PianoProductDrawSplash(Gop,SplashAlive,&Report)',hook)
+        self.assertIn('PianoProductDrawSplashTheme(Gop,SplashAlive,&Report,',hook)
+        self.assertIn('PianoProductHandoffThemeIsDark((CONST VOID *)(UINTN)0xA7FFF100)',hook)
         self.assertIn('EnsureFence()',hook)
         self.assertNotIn('BootLogoEnableLogo',hook)
         self.assertNotIn('SetMode(',hook)

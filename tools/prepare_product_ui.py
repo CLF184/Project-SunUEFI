@@ -365,6 +365,83 @@ hook(SI+'libs/lvgl/src/extra/themes/default/lv_theme_default.c',
 #define DARK_COLOR_CARD        lv_color_hex(0x191c1b)
 #define DARK_COLOR_TEXT        lv_color_hex(0xe0e3e1)
 #define DARK_COLOR_GREY        lv_color_hex(0x272b2a)''')
+# The Android WebUI owns the synchronized BOOT theme; keep the built-in
+# SimpleInit editor hidden so it cannot change only the ESP half.
+hook(SI+'src/gui/interface/settings/theme.c',
+     '\t.show_app=true,\n',
+     '\t.show_app=false,\n')
+hook(SI+'src/gui/interface/core/splash.c',
+     '\tlv_obj_set_style_bg_color(scr,lv_color_black(),0);\n',
+     '\tlv_obj_set_style_bg_color(scr,real_color,0);\n')
+hook(SI+'src/gui/interface/core/splash.c',
+     '\tlv_obj_set_style_text_color(text,lv_color_white(),0);\n',
+     '\tlv_obj_set_style_text_color(text,gui_dark?lv_color_hex(0xe0e3e1):lv_color_hex(0x191c1b),0);\n')
+hook(SI+'src/gui/interface/core/splash.c',
+     '''static void anim_color_change(void*obj,int32_t val){
+\tlv_color_t cur;
+\tcur.ch.red=real_color.ch.red*val/255;
+\tcur.ch.green=real_color.ch.green*val/255;
+\tcur.ch.blue=real_color.ch.blue*val/255;
+\tlv_obj_set_style_bg_color(obj,cur,0);
+}''',
+     '''static void anim_color_change(void*obj,int32_t val){
+\t(void)val;
+\tlv_obj_set_style_bg_color(obj,real_color,0);
+}''')
+hook(SI+'src/gui/interface/core/charger.c',
+     '\tlv_obj_set_style_bg_color(bg,lv_color_black(),0);\n',
+     '\tlv_obj_set_style_bg_color(bg,gui_dark?lv_color_hex(0x101413):lv_color_hex(0xfafdfb),0);\n')
+hook(SI+'src/gui/interface/core/charger.c',
+     '\tlv_obj_set_style_img_recolor(gui_cursor,lv_color_white(),0);\n',
+     '\tlv_obj_set_style_img_recolor(gui_cursor,gui_dark?lv_color_hex(0xe0e3e1):lv_color_hex(0x191c1b),0);\n')
+hook(SI+'src/gui/interface/core/charger.c',
+     '\tlv_obj_set_style_bg_color(bb,lv_color_black(),0);\n',
+     '\tlv_obj_set_style_bg_color(bb,gui_dark?lv_color_hex(0x101413):lv_color_hex(0xfafdfb),0);\n')
+hook(SI+'src/gui/interface/core/charger.c',
+     '\tlv_obj_set_style_border_color(bb,lv_color_white(),0);\n',
+     '\tlv_obj_set_style_border_color(bb,gui_dark?lv_color_hex(0xe0e3e1):lv_color_hex(0x191c1b),0);\n')
+hook(SI+'src/gui/interface/core/charger.c',
+     '\tlv_obj_set_style_bg_color(bh,lv_color_white(),0);\n',
+     '\tlv_obj_set_style_bg_color(bh,gui_dark?lv_color_hex(0xe0e3e1):lv_color_hex(0x191c1b),0);\n')
+hook(SI+'src/gui/interface/core/charger.c',
+     '\tlv_obj_set_style_bg_color(bc,lv_color_white(),0);\n',
+     '\tlv_obj_set_style_bg_color(bc,gui_dark?lv_color_hex(0xe0e3e1):lv_color_hex(0x191c1b),0);\n')
+hook(SI+'src/gui/interface/core/charger.c',
+     '\tlv_obj_set_style_text_color(bl,lv_color_white(),0);\n',
+     '\tlv_obj_set_style_text_color(bl,gui_dark?lv_color_hex(0xe0e3e1):lv_color_hex(0x191c1b),0);\n')
+hook(SI+'src/gui/interface/core/charger.c',
+     '\tlv_obj_set_style_img_recolor(bi,lv_color_white(),0);\n',
+     '\tlv_obj_set_style_img_recolor(bi,gui_dark?lv_color_hex(0xe0e3e1):lv_color_hex(0x191c1b),0);\n')
+hook(SI+'src/gui/interface/core/guiapp.c',
+     '\tlv_obj_set_style_text_color(ga->author,lv_color_make(200,200,200),0);\n',
+     '\tlv_obj_set_style_text_color(ga->author,lv_obj_get_style_text_color(act->page,LV_PART_MAIN),0);\n'
+     '\tlv_obj_set_style_text_opa(ga->author,LV_OPA_70,0);\n')
+hook(SI+'src/gui/interface/core/sysbar.c',
+     '\tlv_obj_set_style_text_color(btn,gui_dark?lv_color_white():lv_color_black(),0);\n',
+     '\tlv_obj_set_style_text_color(btn,gui_dark?lv_color_hex(0xe0e3e1):lv_color_hex(0x191c1b),0);\n')
+hook(SI+'src/gui/interface/core/sysbar.c',
+     '''\t\tlv_obj_set_style_bg_color(
+\t\t\to,
+\t\t\tlv_color_darken(
+\t\t\t\tlv_color_white(),
+\t\t\t\tLV_OPA_10
+\t\t\t),
+\t\t\tLV_STATE_FOCUSED
+\t\t);''',
+     '''\t\tlv_color_t edit_bg=lv_obj_get_style_bg_color(o,0);
+\t\tlv_obj_set_style_bg_color(
+\t\t\to,
+\t\t\tgui_dark?lv_color_lighten(edit_bg,LV_OPA_20):lv_color_darken(edit_bg,LV_OPA_20),
+\t\t\tLV_STATE_FOCUSED
+\t\t);''')
+hook(SI+'src/gui/tools.c',
+     '\tlv_color_t dg=lv_color_make(192,192,192);\n\tlv_color_t lg=lv_color_make(64,64,64);\n',
+     '\tlv_color_t dg=gui_dark?lv_color_hex(0x303936):lv_color_hex(0xd7e1de);\n'
+     '\tlv_color_t lg=gui_dark?lv_color_hex(0x75f8e3):lv_color_hex(0x006b5f);\n')
+hook(SI+'src/gui/interface/core/snackbar.c',
+     '\tsnackbar_set_color(lv_palette_darken(LV_PALETTE_GREY,2),lv_color_white());\n',
+     '\tsnackbar_set_color(gui_dark?lv_color_hex(0x75f8e3):lv_color_hex(0x173f38),'
+     'gui_dark?lv_color_hex(0x00201c):lv_color_hex(0xecfaf6));\n')
 hook(SI+'src/gui/interface/core/bootmenu.c',
      '\t\tfor(size_t i=0;cs[i];i++)bootmenu_add(bm,cs[i]);',
      '\t\tpiano_bootmenu_sort(cs);\n\t\tfor(size_t i=0;cs[i];i++)bootmenu_add(bm,cs[i]);')

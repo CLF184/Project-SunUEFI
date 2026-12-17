@@ -31,7 +31,7 @@ int main(int Argc,char **Argv){
  EFI_GRAPHICS_OUTPUT_PROTOCOL Gop={0};PIANO_SPLASH_REPORT R;
  Mode.Info=&Info;Mode.SizeOfInfo=sizeof(Info);Gop.Mode=&Mode;Gop.Blt=Blt;
  Reset(3200,2136);Info.HorizontalResolution=Width;Info.VerticalResolution=Height;
- assert(PianoProductDrawSplash(&Gop,Alive,&R)==EFI_SUCCESS);
+ assert(PianoProductDrawSplashTheme(&Gop,Alive,&R,FALSE)==EFI_SUCCESS);
  assert(R.LogoSize>=420&&R.LogoSize<440&&R.HintScale>=5&&R.WordmarkScale>=40);
  assert(R.WordmarkX>R.LogoX+R.LogoSize&&R.HintX==Width*6/100&&R.HintY>Height*88/100);
  assert(R.HintY>R.WordmarkY&&R.KeysY>R.HintY&&R.DrawCalls==Calls&&Calls<15000);
@@ -56,15 +56,15 @@ int main(int Argc,char **Argv){
  if(Argc==2)Preview(Argv[1]);
  for(UINT32 Case=0;Case<4;++Case){
    Reset(800,600);Info.HorizontalResolution=Width;Info.VerticalResolution=Height;
-   if(Case==0){assert(PianoProductDrawSplash(&Gop,Alive,&R)==EFI_SUCCESS);continue;}
-   if(Case==1){FailAt=20;Inject=EFI_WARN_UNKNOWN_GLYPH;assert(PianoProductDrawSplash(&Gop,Alive,&R)==EFI_DEVICE_ERROR);assert(Calls==20);}
-   if(Case==2){FailAt=20;Inject=EFI_NOT_READY;assert(PianoProductDrawSplash(&Gop,Alive,&R)==EFI_NOT_READY);assert(Calls==20);}
-   if(Case==3){LoseAt=20;assert(PianoProductDrawSplash(&Gop,Alive,&R)==EFI_ABORTED);assert(Calls==20);}
+   if(Case==0){assert(PianoProductDrawSplashTheme(&Gop,Alive,&R,FALSE)==EFI_SUCCESS);continue;}
+   if(Case==1){FailAt=20;Inject=EFI_WARN_UNKNOWN_GLYPH;assert(PianoProductDrawSplashTheme(&Gop,Alive,&R,FALSE)==EFI_DEVICE_ERROR);assert(Calls==20);}
+   if(Case==2){FailAt=20;Inject=EFI_NOT_READY;assert(PianoProductDrawSplashTheme(&Gop,Alive,&R,FALSE)==EFI_NOT_READY);assert(Calls==20);}
+   if(Case==3){LoseAt=20;assert(PianoProductDrawSplashTheme(&Gop,Alive,&R,FALSE)==EFI_ABORTED);assert(Calls==20);}
  }
  Reset(480,320);Info.HorizontalResolution=Width;Info.VerticalResolution=Height;
- assert(PianoProductDrawSplash(&Gop,Alive,&R)==EFI_SUCCESS);
- Info.HorizontalResolution=400;Calls=0;assert(PianoProductDrawSplash(&Gop,Alive,&R)==EFI_UNSUPPORTED);assert(!Calls);
- Live=FALSE;Info.HorizontalResolution=480;assert(PianoProductDrawSplash(&Gop,Alive,&R)==EFI_ABORTED);assert(!Calls);
- assert(PianoProductDrawSplash(NULL,Alive,&R)==EFI_INVALID_PARAMETER);
+ assert(PianoProductDrawSplashTheme(&Gop,Alive,&R,FALSE)==EFI_SUCCESS);
+ Info.HorizontalResolution=400;Calls=0;assert(PianoProductDrawSplashTheme(&Gop,Alive,&R,FALSE)==EFI_UNSUPPORTED);assert(!Calls);
+ Live=FALSE;Info.HorizontalResolution=480;assert(PianoProductDrawSplashTheme(&Gop,Alive,&R,FALSE)==EFI_ABORTED);assert(!Calls);
+ assert(PianoProductDrawSplashTheme(NULL,Alive,&R,FALSE)==EFI_INVALID_PARAMETER);
  free(Pixels);puts("Actual GOP vector pixels, hints, scaled modes and failure/EBS fences passed");return 0;
 }

@@ -98,7 +98,7 @@ int main(int Argc,char **Argv){
   EFI_GRAPHICS_OUTPUT_PROTOCOL Gop={0};Mode.Info=&Info;Gop.Mode=&Mode;Gop.Blt=Blt;
   assert(PianoProductBootLogStage("DISPLAY",EFI_SUCCESS,0)==EFI_NOT_STARTED);
   Reset(3200,2136);Info.HorizontalResolution=Width;Info.VerticalResolution=Height;
-  PIANO_SPLASH_REPORT Splash;assert(PianoProductDrawSplash(&Gop,Alive,&Splash)==EFI_SUCCESS);
+  PIANO_SPLASH_REPORT Splash;assert(PianoProductDrawSplashTheme(&Gop,Alive,&Splash,FALSE)==EFI_SUCCESS);
   assert(PianoProductBootLogInitialize(&Gop,Alive,FALSE)==EFI_SUCCESS&&PanelClears==6);
   assert(PanelX==Width*6/100&&PanelX==Splash.HintX&&Pitch==50&&PanelY==1281&&PanelY+6*Pitch<Splash.HintY);
   assert(PanelY>Splash.WordmarkY+7*Splash.WordmarkScale+Height/65+7*(Height/350));
@@ -160,7 +160,7 @@ int main(int Argc,char **Argv){
   CONST UINT32 Sizes[][2]={{480,320},{800,600},{3200,320},{480,2136}};
   for(UINTN I=0;I<ARRAY_SIZE(Sizes);++I){
     Reset(Sizes[I][0],Sizes[I][1]);Info.HorizontalResolution=Width;Info.VerticalResolution=Height;
-    assert(PianoProductDrawSplash(&Gop,Alive,&Splash)==EFI_SUCCESS);
+    assert(PianoProductDrawSplashTheme(&Gop,Alive,&Splash,FALSE)==EFI_SUCCESS);
     assert(PianoProductBootLogInitialize(&Gop,Alive,FALSE)==EFI_SUCCESS&&PanelClears==6);
     assert(PanelY+6*Pitch<Splash.HintY);
     assert(PanelX==Width*6/100&&PanelX==Splash.HintX);
