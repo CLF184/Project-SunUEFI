@@ -44,6 +44,13 @@ piano_theme_mode() (
   piano_theme_file_mode "$dir/sunuefi/simpleinit.uefi.cfg"
 )
 
+piano_theme_mount_rw() (
+  if mount -t vfat -o rw,nosuid,nodev,uid=0,gid=0,fmask=0077,dmask=0077 "$1" "$2" 2>/dev/null; then
+    return 0
+  fi
+  mount -t vfat -o rw,nosuid,nodev,uid=0,gid=0,fmask=0077,dmask=0077,context=u:object_r:system_file:s0 "$1" "$2" 2>/dev/null
+)
+
 piano_theme_set() (
   mode=${1:-}
   case "$mode" in light|dark) ;; *) exit 2 ;; esac
@@ -51,16 +58,32 @@ piano_theme_set() (
     echo '未找到 SunUEFI 启动分区，无法保存开机菜单主题。' >&2; exit 1; }
   dir=$(mktemp -d "$MODPATH/.esp-theme.XXXXXX" 2>/dev/null) || {
     echo '无法创建主题设置临时目录。' >&2; exit 1; }
+  block_ro=false
   mounted=false
-  trap '[ "$mounted" = false ] || umount "$dir" 2>/dev/null || :; rmdir "$dir" 2>/dev/null || :' EXIT HUP INT TERM
-  mount -t vfat -o rw,nosuid,nodev,uid=0,gid=0,fmask=0077,dmask=0077,context=u:object_r:system_file:s0 "$esp" "$dir" 2>/dev/null || {
-    echo '无法写入 SunUEFI 启动分区。' >&2; exit 1; }
+  cleanup_theme_mount() {
+    if [ "$mounted" = true ]; then
+      umount "$dir" 2>/dev/null || return 0
+      mounted=false
+    fi
+    if [ "$block_ro" = true ]; then
+      blockdev --setro "$esp" 2>/dev/null || :
+      block_ro=false
+    fi
+    rmdir "$dir" 2>/dev/null || :
+  }
+  trap cleanup_theme_mount EXIT HUP INT TERM
+  if ! piano_theme_mount_rw "$esp" "$dir"; then
+    [ "$(blockdev --getro "$esp" 2>/dev/null || echo 0)" = 1 ] &&
+      blockdev --setrw "$esp" 2>/dev/null && block_ro=true || {
+        echo '无法写入 SunUEFI 启动分区。' >&2; exit 1; }
+    if ! piano_theme_mount_rw "$esp" "$dir"; then
+      echo '无法写入 SunUEFI 启动分区。' >&2; exit 1
+    fi
+  fi
   mounted=true
   cfg="$dir/sunuefi/simpleinit.uefi.cfg"
   previous=$(piano_theme_file_mode "$cfg")
   [ "$previous" = dark ] || previous=light
-  umount "$dir" || { echo '启动分区未能安全卸载。' >&2; exit 1; }
-  mounted=false
   rollback_theme() {
     "$repack" request --theme "$previous" --boot-device "$bootdev" --active-slot "$slot" \
       --rom-fingerprint "$rom_fingerprint" --boot-fingerprint "$boot_fingerprint" \
@@ -73,9 +96,6 @@ piano_theme_set() (
     printf '%s\n' "$result" >&2; exit 1; }
   printf '%s\n' "$result" | grep -q "\"theme\":\"$mode\"" || {
     echo '早启选择器主题读回不一致。' >&2; rollback_theme; exit 1; }
-  mount -t vfat -o rw,nosuid,nodev,uid=0,gid=0,fmask=0077,dmask=0077,context=u:object_r:system_file:s0 "$esp" "$dir" 2>/dev/null || {
-    rollback_theme; echo '无法写入 SunUEFI 启动分区。' >&2; exit 1; }
-  mounted=true
   if ! piano_theme_write_file "$cfg" "$mode"; then
     rollback_theme
     echo '开机菜单主题保存失败。' >&2
@@ -83,6 +103,10 @@ piano_theme_set() (
   fi
   umount "$dir" || { echo '启动分区未能安全卸载。' >&2; exit 1; }
   mounted=false
+  if [ "$block_ro" = true ]; then
+    blockdev --setro "$esp" 2>/dev/null || { echo '无法恢复启动分区只读状态。' >&2; exit 1; }
+    block_ro=false
+  fi
   printf '{"theme":"%s","stored":true,"boot_theme":"%s","simpleinit_theme":"%s"}\n' "$mode" "$mode" "$mode"
 )
 
