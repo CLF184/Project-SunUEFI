@@ -42,6 +42,7 @@ STATIC struct {
   CONST CHAR8 *Stage;
   EFI_STATUS StageStatus;
   UINT64 StageElapsedMs;
+  BOOLEAN Dark;
 } mCanvas;
 
 STATIC EFI_GRAPHICS_OUTPUT_BLT_PIXEL Color(UINT8 R,UINT8 G,UINT8 B){
@@ -149,10 +150,13 @@ STATIC VOID Hex(EFI_STATUS Value,CHAR8 Out[19]){
 STATIC UINT32 Length(CONST CHAR8 *String){UINT32 Count=0;while(String[Count])++Count;return Count;}
 STATIC EFI_STATUS DrawRow(UINT32 Row,CONST CHAR8 *Label,CONST CHAR8 *Elapsed,CONST CHAR8 *Code){
   UINT32 Scale=mCanvas.Scale,Y=mCanvas.Y+Row*mCanvas.Pitch;
-  EFI_GRAPHICS_OUTPUT_BLT_PIXEL White=Color(255,255,255),Ink=Color(48,48,48),Muted=Color(100,100,100),Orange=Color(238,121,0);
-  EFI_STATUS Status=Rect(White,mCanvas.X,Y,mCanvas.PanelWidth,mCanvas.Pitch);
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL Background=mCanvas.Dark?Color(16,20,19):Color(255,255,255),
+    Ink=mCanvas.Dark?Color(224,227,225):Color(48,48,48),
+    Muted=mCanvas.Dark?Color(169,172,170):Color(100,100,100),
+    Accent=mCanvas.Dark?Color(85,219,199):Color(238,121,0);
+  EFI_STATUS Status=Rect(Background,mCanvas.X,Y,mCanvas.PanelWidth,mCanvas.Pitch);
   if(Status!=EFI_SUCCESS)return Status;
-  Status=Rect(Orange,mCanvas.X,Y+2*Scale,3*Scale,3*Scale);if(Status!=EFI_SUCCESS)return Status;
+  Status=Rect(Accent,mCanvas.X,Y+2*Scale,3*Scale,3*Scale);if(Status!=EFI_SUCCESS)return Status;
   UINT32 X=mCanvas.X+6*Scale;
   Status=Text(mNames[Row],X,Y,Ink);if(Status!=EFI_SUCCESS)return Status;
   Status=Text(Label,X+9*6*Scale,Y,Ink);if(Status!=EFI_SUCCESS)return Status;
@@ -160,7 +164,8 @@ STATIC EFI_STATUS DrawRow(UINT32 Row,CONST CHAR8 *Label,CONST CHAR8 *Elapsed,CON
   UINT32 ElapsedColumns=Length(Elapsed);if(ElapsedColumns<8)ElapsedColumns=8;
   return Text(Code,X+(23+ElapsedColumns+2)*6*Scale,Y,Muted);
 }
-EFI_STATUS PianoProductBootLogInitialize(EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop,PIANO_PRODUCT_BOOT_LOG_ALIVE Alive){
+EFI_STATUS PianoProductBootLogInitialize(EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop,
+                                         PIANO_PRODUCT_BOOT_LOG_ALIVE Alive,BOOLEAN Dark){
   if(!Gop||!Gop->Blt||!Gop->Mode||!Gop->Mode->Info||!Alive)return EFI_INVALID_PARAMETER;
   if(!Alive())return EFI_ABORTED;
   UINT32 Width=Gop->Mode->Info->HorizontalResolution,Height=Gop->Mode->Info->VerticalResolution;
@@ -176,6 +181,7 @@ EFI_STATUS PianoProductBootLogInitialize(EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop,PIANO
   mCanvas.Scale=Scale;mCanvas.Pitch=10*Scale;mCanvas.PanelWidth=402*Scale;
   mCanvas.X=Width*6/100;mCanvas.Y=Top;mCanvas.Fault=EFI_SUCCESS;
   mCanvas.Stage=NULL;mCanvas.StageStatus=EFI_NOT_STARTED;mCanvas.StageElapsedMs=0;
+  mCanvas.Dark=Dark;
   for(UINT32 Row=0;Row<ARRAY_SIZE(mNames);++Row){
     EFI_STATUS Status=DrawRow(Row,"--","-- MS","--");if(Status!=EFI_SUCCESS)return Status;
   }
@@ -232,23 +238,30 @@ EFI_STATUS PianoProductBootLogMessage(CONST CHAR16 *Title,CONST CHAR16 *Detail,E
   if(!mCanvas.Gop||!mCanvas.Alive||!Title)return EFI_NOT_STARTED;
   UINT32 Scale=MIN(mCanvas.Width,mCanvas.Height)/440;if(!Scale)Scale=1;
   UINT32 X=mCanvas.Width*7/100,Y=mCanvas.Height*26/100;
-  EFI_STATUS S=Rect(Color(255,255,255),0,0,mCanvas.Width,mCanvas.Height);if(S!=EFI_SUCCESS)return S;
-  S=Rect(Color(238,121,0),X,Y-10*Scale,20*Scale,2*Scale);if(S!=EFI_SUCCESS)return S;
-  S=MessageText(Title,X,Y,Scale+1,Color(40,44,50));if(S!=EFI_SUCCESS)return S;
-  S=MessageText(Detail,X,Y+34*Scale,Scale,Color(80,84,90));if(S!=EFI_SUCCESS)return S;
-  if(!Failed)return MessageText(L"请稍候",X,Y+64*Scale,Scale,Color(110,114,120));
-  S=MessageText(L"长按电源重启",X,Y+72*Scale,Scale,Color(50,54,60));if(S!=EFI_SUCCESS)return S;
-  S=MessageText(L"在选择画面按音量上进入 Android",X,Y+100*Scale,Scale,Color(50,54,60));if(S!=EFI_SUCCESS)return S;
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL Background=mCanvas.Dark?Color(16,20,19):Color(255,255,255),
+    Accent=mCanvas.Dark?Color(85,219,199):Color(238,121,0),
+    Strong=mCanvas.Dark?Color(224,227,225):Color(40,44,50),
+    DetailInk=mCanvas.Dark?Color(190,201,197):Color(80,84,90),
+    Muted=mCanvas.Dark?Color(169,172,170):Color(110,114,120),
+    FailureInk=mCanvas.Dark?Color(240,242,240):Color(50,54,60),
+    Meta=mCanvas.Dark?Color(154,169,165):Color(120,124,130);
+  EFI_STATUS S=Rect(Background,0,0,mCanvas.Width,mCanvas.Height);if(S!=EFI_SUCCESS)return S;
+  S=Rect(Accent,X,Y-10*Scale,20*Scale,2*Scale);if(S!=EFI_SUCCESS)return S;
+  S=MessageText(Title,X,Y,Scale+1,Strong);if(S!=EFI_SUCCESS)return S;
+  S=MessageText(Detail,X,Y+34*Scale,Scale,DetailInk);if(S!=EFI_SUCCESS)return S;
+  if(!Failed)return MessageText(L"请稍候",X,Y+64*Scale,Scale,Muted);
+  S=MessageText(L"长按电源重启",X,Y+72*Scale,Scale,FailureInk);if(S!=EFI_SUCCESS)return S;
+  S=MessageText(L"在选择画面按音量上进入 Android",X,Y+100*Scale,Scale,FailureInk);if(S!=EFI_SUCCESS)return S;
   CHAR8 Code[19];Hex(Status,Code);UINT32 Saved=mCanvas.Scale;mCanvas.Scale=Scale;
   UINT32 CodeY=Y+140*Scale;
   // The failure page replaces the progress panel. Carry its matching failed
   // stage onto this page so the concrete storage step is not lost on clear.
   if(mCanvas.Stage && mCanvas.StageStatus==Status && Status!=EFI_SUCCESS && Status!=EFI_NOT_STARTED){
     CHAR8 Elapsed[24];Decimal(mCanvas.StageElapsedMs,Elapsed);
-    S=Text(mCanvas.Stage,X,CodeY,Color(120,124,130));
-    if(S==EFI_SUCCESS)S=Text(Elapsed,X+(Length(mCanvas.Stage)+2)*6*Scale,CodeY,Color(120,124,130));
+    S=Text(mCanvas.Stage,X,CodeY,Meta);
+    if(S==EFI_SUCCESS)S=Text(Elapsed,X+(Length(mCanvas.Stage)+2)*6*Scale,CodeY,Meta);
     CodeY=Y+158*Scale;
   }
-  if(S==EFI_SUCCESS)S=Text(Code,X,CodeY,Color(120,124,130));
+  if(S==EFI_SUCCESS)S=Text(Code,X,CodeY,Meta);
   mCanvas.Scale=Saved;return S;
 }

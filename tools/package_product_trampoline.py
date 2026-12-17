@@ -253,7 +253,7 @@ def package(stock, product, output, uefi_request=False):
         (output / name).write_bytes(data)
     selector_meta = {'schema_version': 1, 'interface_version': 1, 'supported_boot_headers': [4],
                      'strict_alignment': True, 'early_trace_enabled': False,
-                     'embedded_handoff_version': 2,
+                     'embedded_handoff_version': 3,
                      'request_targets': {'1': 'menu', '2': 'linux-stable', '3': 'setup'},
                      'trace_id': digest(b''.join((ROOT / path).read_bytes() for path in inputs if path.endswith(('.S','.c'))))[:16],
                      'selector_sha256': digest(selector), 'selector_bytes': len(selector),

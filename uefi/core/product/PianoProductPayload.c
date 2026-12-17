@@ -13,7 +13,7 @@
 #include <Library/DebugLib.h>
 #pragma pack(1)
 typedef struct {UINT8 Magic[16];UINT32 Version,HeaderBytes;UINT64 AppBytes;UINT8 AppHash[32];} APP_HEADER_V1;
-typedef struct {UINT8 Magic[16];UINT32 Version,HeaderBytes;UINT64 AppStart,AppSpan,ImageBase,ImageBytes,BootTarget;} EMBEDDED_HEADER;
+typedef struct {UINT8 Magic[16];UINT32 Version,HeaderBytes;UINT64 AppStart,AppSpan,ImageBase,ImageBytes,BootTarget,Theme;} EMBEDDED_HEADER;
 typedef struct {UINT32 Version,HeaderBytes;UINT64 AppBytes,TotalBytes;UINT8 AppHash[32];} APP_VIEW;
 #pragma pack()
 STATIC CONST UINT8 mMagic[16]="SUNUEFI-APPv1";
@@ -22,7 +22,7 @@ STATIC BOOLEAN mLoaned;
 STATIC PIANO_PRODUCT_PAYLOAD_VIEW mView;
 STATIC CONST VOID *mFdt;
 STATIC UINT64 mInitrdStart,mInitrdEnd;
-STATIC UINT32 mBootTarget;
+STATIC UINT32 mBootTarget,mBootTheme;
 #ifdef PIANO_PRODUCT_PAYLOAD_HOST_TEST
 extern UINTN PianoProductHostHandoffAddress;
 #define HANDOFF_ADDRESS PianoProductHostHandoffAddress
@@ -64,7 +64,7 @@ STATIC BOOLEAN HeaderInfo(CONST VOID *Raw,UINT64 Available,APP_VIEW *View) {
 STATIC BOOLEAN HeaderMatches(CONST VOID *Raw,UINT64 Available,APP_VIEW *View) {
   return HeaderInfo(Raw,Available,View) && !CompareMem(View->AppHash,mPianoProductSimpleInitSha256,32);
 }
-STATIC EFI_STATUS Embedded(PIANO_PRODUCT_PAYLOAD_VIEW *View,UINT64 *Start,UINT64 *End,UINT32 *Target) {
+STATIC EFI_STATUS Embedded(PIANO_PRODUCT_PAYLOAD_VIEW *View,UINT64 *Start,UINT64 *End,UINT32 *Target,UINT32 *Theme) {
   UINT64 Address=HANDOFF_ADDRESS+0x100U;
   if(!Known(Address,sizeof(EMBEDDED_HEADER),TRUE))return EFI_NOT_FOUND;
   EMBEDDED_HEADER Record;CopyMem(&Record,(CONST VOID *)(UINTN)Address,sizeof(Record));
@@ -72,8 +72,11 @@ STATIC EFI_STATUS Embedded(PIANO_PRODUCT_PAYLOAD_VIEW *View,UINT64 *Start,UINT64
   if(CompareMem(Record.Magic,Magic,sizeof(Magic)))return EFI_NOT_FOUND;
   // The handoff record only selects a candidate. It cannot extend the fixed
   // memory map or authorize arbitrary EFI code: the compiled app pin wins.
-  if((Record.Version!=1 && Record.Version!=2) || Record.HeaderBytes!=sizeof(Record) ||
+  UINTN HeaderBytes=Record.Version==3?sizeof(Record):sizeof(Record)-sizeof(UINT64);
+  if((Record.Version!=1 && Record.Version!=2 && Record.Version!=3) ||
+     Record.HeaderBytes!=HeaderBytes ||
      (Record.Version==1 ? Record.BootTarget!=0 : Record.BootTarget<1 || Record.BootTarget>4) ||
+     (Record.Version==3 && Record.Theme>PIANO_PRODUCT_BOOT_THEME_DARK) ||
      !Known(Record.ImageBase,Record.ImageBytes,FALSE) || Record.AppStart<Record.ImageBase ||
      Record.AppSpan>Record.ImageBytes || Record.AppStart-Record.ImageBase>Record.ImageBytes-Record.AppSpan ||
      !Known(Record.AppStart,Record.AppSpan,FALSE))return EFI_SECURITY_VIOLATION;
@@ -86,6 +89,7 @@ STATIC EFI_STATUS Embedded(PIANO_PRODUCT_PAYLOAD_VIEW *View,UINT64 *Start,UINT64
   View->Image=Image;View->Bytes=(UINTN)PIANO_PRODUCT_SIMPLEINIT_BYTES;CopyMem(View->Sha256,Hash,sizeof(Hash));
   *Start=Record.AppStart;*End=Record.AppStart+Record.AppSpan;
   *Target=(UINT32)Record.BootTarget;
+  *Theme=Record.Version==3?(UINT32)Record.Theme:PIANO_PRODUCT_BOOT_THEME_LIGHT;
   DEBUG((DEBUG_WARN,"PIANO_PRODUCT_PAYLOAD_EMBEDDED app=%lx bytes=%lu container=%lx..%lx\n",
     (UINT64)(UINTN)Image,Header.AppBytes,Record.ImageBase,Record.ImageBase+Record.ImageBytes));
   return EFI_SUCCESS;
@@ -95,8 +99,9 @@ STATIC EFI_STATUS Reader(VOID *Context,UINT64 Offset,UINTN Bytes,VOID *Buffer) {
   if(Buffer==NULL || Offset>V->Bytes || Bytes>V->Bytes-Offset)return EFI_BAD_BUFFER_SIZE;
   CopyMem(Buffer,(CONST UINT8 *)V->Image+(UINTN)Offset,Bytes);return EFI_SUCCESS;
 }
-STATIC EFI_STATUS Resolve(PIANO_PRODUCT_PAYLOAD_VIEW *View,CONST VOID **Dtb,UINT64 *Start,UINT64 *End,UINT32 *Target) {
-  *Target=0;
+STATIC EFI_STATUS Resolve(PIANO_PRODUCT_PAYLOAD_VIEW *View,CONST VOID **Dtb,UINT64 *Start,UINT64 *End,
+                           UINT32 *Target,UINT32 *Theme) {
+  *Target=0;*Theme=PIANO_PRODUCT_BOOT_THEME_LIGHT;
   if(!Known(HANDOFF_ADDRESS,16,TRUE))return EFI_ACCESS_DENIED;
   CONST volatile UINT64 *Record=(CONST volatile UINT64 *)(UINTN)HANDOFF_ADDRESS;
   UINT64 Magic=Record[0],Address=Record[1];
@@ -105,7 +110,7 @@ STATIC EFI_STATUS Resolve(PIANO_PRODUCT_PAYLOAD_VIEW *View,CONST VOID **Dtb,UINT
   if(FdtCheckHeader(Fdt)!=0)return EFI_COMPROMISED_DATA;
   UINT32 DtbBytes=FdtTotalSize(Fdt);
   if(DtbBytes<40 || DtbBytes>0x200000 || !Known(Address,DtbBytes,FALSE))return EFI_COMPROMISED_DATA;
-  EFI_STATUS EmbeddedStatus=Embedded(View,Start,End,Target);
+  EFI_STATUS EmbeddedStatus=Embedded(View,Start,End,Target,Theme);
   if(EmbeddedStatus!=EFI_NOT_FOUND) {
     if(EmbeddedStatus!=EFI_SUCCESS)return EmbeddedStatus;
     PIANO_BOOT_SOURCE Source={View,Reader,View->Bytes};PIANO_BOOT_IMAGE Parsed;
@@ -157,13 +162,13 @@ EFI_STATUS PianoProductAcquireSimpleInit(PIANO_PRODUCT_PAYLOAD_VIEW *View,CONST 
   if(View==NULL)return EFI_INVALID_PARAMETER;
   ZeroMem(View,sizeof(*View));
   if(mLoaned)return EFI_ALREADY_STARTED;
-  mBootTarget=0;
+  mBootTarget=0;mBootTheme=PIANO_PRODUCT_BOOT_THEME_LIGHT;
   PIANO_PRODUCT_PAYLOAD_VIEW Candidate={0};CONST VOID *Dtb=NULL;UINT64 Start=0,End=0;
-  UINT32 Target=0;
-  EFI_STATUS Status=Resolve(&Candidate,&Dtb,&Start,&End,&Target);if(Status!=EFI_SUCCESS)return Status;
+  UINT32 Target=0,Theme=PIANO_PRODUCT_BOOT_THEME_LIGHT;
+  EFI_STATUS Status=Resolve(&Candidate,&Dtb,&Start,&End,&Target,&Theme);if(Status!=EFI_SUCCESS)return Status;
   if(mGeneration==MAX_UINTN)return EFI_OUT_OF_RESOURCES;
   Candidate.Lease=(VOID *)++mGeneration;mView=Candidate;mFdt=Dtb;mInitrdStart=Start;mInitrdEnd=End;mLoaned=TRUE;
-  mBootTarget=Target;
+  mBootTarget=Target;mBootTheme=Theme;
   *View=mView;
   if(Fdt!=NULL)*Fdt=Dtb;
   return EFI_SUCCESS;
@@ -172,10 +177,10 @@ EFI_STATUS PianoProductValidateSimpleInit(CONST PIANO_PRODUCT_PAYLOAD_VIEW *View
   if(View==NULL || !mLoaned || View->Lease==NULL || View->Lease!=mView.Lease || View->Image!=mView.Image ||
      View->Bytes!=mView.Bytes || CompareMem(View->Sha256,mView.Sha256,32))return EFI_ACCESS_DENIED;
   PIANO_PRODUCT_PAYLOAD_VIEW Fresh={0};CONST VOID *Fdt=NULL;UINT64 Start=0,End=0;
-  UINT32 Target=0;
-  EFI_STATUS Status=Resolve(&Fresh,&Fdt,&Start,&End,&Target);if(Status!=EFI_SUCCESS)return Status;
+  UINT32 Target=0,Theme=PIANO_PRODUCT_BOOT_THEME_LIGHT;
+  EFI_STATUS Status=Resolve(&Fresh,&Fdt,&Start,&End,&Target,&Theme);if(Status!=EFI_SUCCESS)return Status;
   return Fdt==mFdt && Start==mInitrdStart && End==mInitrdEnd && Fresh.Image==View->Image && Fresh.Bytes==View->Bytes &&
-    Target==mBootTarget && !CompareMem(Fresh.Sha256,View->Sha256,32)?EFI_SUCCESS:EFI_MEDIA_CHANGED;
+    Target==mBootTarget && Theme==mBootTheme && !CompareMem(Fresh.Sha256,View->Sha256,32)?EFI_SUCCESS:EFI_MEDIA_CHANGED;
 }
 EFI_STATUS PianoProductReleaseSimpleInit(CONST PIANO_PRODUCT_PAYLOAD_VIEW *View) {
   if(View==NULL || !mLoaned || View->Lease!=mView.Lease || View->Image!=mView.Image || View->Bytes!=mView.Bytes ||
@@ -185,3 +190,4 @@ EFI_STATUS PianoProductReleaseSimpleInit(CONST PIANO_PRODUCT_PAYLOAD_VIEW *View)
   mLoaned=FALSE;ZeroMem(&mView,sizeof(mView));mFdt=NULL;mInitrdStart=mInitrdEnd=0;return EFI_SUCCESS;
 }
 UINT32 PianoProductPayloadBootTarget(VOID) {return mBootTarget;}
+UINT32 PianoProductPayloadBootTheme(VOID) {return mBootTheme;}

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 #pragma once
 #include <Uefi.h>
+#define PIANO_PRODUCT_BOOT_THEME_LIGHT 0U
+#define PIANO_PRODUCT_BOOT_THEME_DARK 1U
 typedef struct {
   CONST VOID *Image;
   UINTN Bytes;
@@ -17,3 +19,6 @@ EFI_STATUS PianoProductReleaseSimpleInit(CONST PIANO_PRODUCT_PAYLOAD_VIEW *View)
 // 1 menu, 2 Linux Stable, 3 Setup, 4 AuxiliaryOS/Windows. Remains available
 // after the startup loan.
 UINT32 PianoProductPayloadBootTarget(VOID);
+// Cached from a validated SUNUEFI-EMBEDv1 version 3 handoff record. Versions 1
+// and 2 have no theme and keep the light default.
+UINT32 PianoProductPayloadBootTheme(VOID);

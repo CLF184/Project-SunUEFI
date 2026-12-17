@@ -34,6 +34,7 @@ EFI_STATUS PianoProductBootLogMessage(CONST CHAR16 *Title,CONST CHAR16 *Detail,E
   (VOID)Title;(VOID)Detail;(VOID)Status;(VOID)Failed;assert(!"retained display must not draw failure messages");return EFI_SUCCESS;
 }
 unsigned PianoProductPayloadBootTarget(VOID){return 0;}
+unsigned PianoProductPayloadBootTheme(VOID){return PIANO_PRODUCT_BOOT_THEME_LIGHT;}
 BOOLEAN PianoDisplaySmmuRetained(VOID){return RetainedSmmu;}
 BOOLEAN PianoFrameBufferMappingRetained(VOID){return RetainedMapping;}
 BOOLEAN PianoDisplayClockRetained(VOID){return RetainedClock;}
@@ -81,8 +82,8 @@ STATIC EFI_STATUS EFIAPI Locate(EFI_GUID *Guid,VOID *Registration,VOID **Interfa
   assert(Guid&&!Registration);++Locates;*Interface=&Gop;if(Inject==1)Notify((EFI_EVENT)(UINTN)1,NULL);return EFI_SUCCESS;
 }
 STATIC EFI_STATUS EFIAPI Close(EFI_EVENT Event){assert(Event==(EFI_EVENT)(UINTN)1);++Closes;if(Inject==3)Notify(Event,NULL);return EFI_SUCCESS;}
-EFI_STATUS PianoProductBootLogInitialize(EFI_GRAPHICS_OUTPUT_PROTOCOL *Display,PIANO_PRODUCT_BOOT_LOG_ALIVE Alive){
-  assert(Display==&Gop&&Alive());if(Inject==2)Notify((EFI_EVENT)(UINTN)1,NULL);return PaintStatus;
+EFI_STATUS PianoProductBootLogInitialize(EFI_GRAPHICS_OUTPUT_PROTOCOL *Display,PIANO_PRODUCT_BOOT_LOG_ALIVE Alive,BOOLEAN Dark){
+  (VOID)Dark;assert(Display==&Gop&&Alive());if(Inject==2)Notify((EFI_EVENT)(UINTN)1,NULL);return PaintStatus;
 }
 EFI_STATUS PianoProductBootLogStage(CONST CHAR8 *Name,EFI_STATUS Status,UINT64 ElapsedMs){
   assert(Name);(VOID)Status;++Paints;LastElapsed=ElapsedMs;if(Inject==4)Notify((EFI_EVENT)(UINTN)1,NULL);return PaintStatus;
@@ -96,28 +97,28 @@ STATIC VOID Reset(VOID){
   ObserveOrder=SmmuCalls=MappingCalls=ClockCalls=ObserveInject=0;RetainedSmmu=RetainedMapping=RetainedClock=FALSE;
 }
 int main(VOID){
-  Reset();assert(!setjmp(Halt));BootLogStart();assert(Creates==1&&Locates==1&&Paints==2&&mBootLogEnabled);
+  Reset();assert(!setjmp(Halt));BootLogStart(FALSE);assert(Creates==1&&Locates==1&&Paints==2&&mBootLogEnabled);
   BootLogReturned();assert(Closes==1&&!mBootLogExitEvent&&!mBootLogEnabled);BootLogReturned();assert(Closes==1);
-  Reset();Down=TRUE;assert(!setjmp(Halt));BootLogStart();BootLogStage("INPUT",EFI_SUCCESS);assert(LastElapsed==0);BootLogReturned();
+  Reset();Down=TRUE;assert(!setjmp(Halt));BootLogStart(TRUE);BootLogStage("INPUT",EFI_SUCCESS);assert(LastElapsed==0);BootLogReturned();
   CONST EFI_STATUS Failures[]={EFI_DEVICE_ERROR,EFI_WARN_UNKNOWN_GLYPH};
   for(UINTN I=0;I<ARRAY_SIZE(Failures);++I){
-    Reset();CreateStatus=Failures[I];assert(!setjmp(Halt));BootLogStart();assert(Creates==1&&Closes==1&&!Locates&&!mBootLogEnabled);
-    Reset();PaintStatus=Failures[I];assert(!setjmp(Halt));BootLogStart();assert(!mBootLogEnabled&&!Paints);BootLogReturned();assert(Closes==1);
-    Reset();assert(!setjmp(Halt));BootLogStart();PaintStatus=Failures[I];BootLogStage("USB",EFI_SUCCESS);assert(!mBootLogEnabled);BootLogReturned();assert(Closes==1);
+    Reset();CreateStatus=Failures[I];assert(!setjmp(Halt));BootLogStart(FALSE);assert(Creates==1&&Closes==1&&!Locates&&!mBootLogEnabled);
+    Reset();PaintStatus=Failures[I];assert(!setjmp(Halt));BootLogStart(FALSE);assert(!mBootLogEnabled&&!Paints);BootLogReturned();assert(Closes==1);
+    Reset();assert(!setjmp(Halt));BootLogStart(FALSE);PaintStatus=Failures[I];BootLogStage("USB",EFI_SUCCESS);assert(!mBootLogEnabled);BootLogReturned();assert(Closes==1);
   }
   for(UINT32 Case=1;Case<=4;++Case){
     Reset();if(Case<=2)Inject=Case;
     if(!setjmp(Halt)){
-      BootLogStart();Inject=Case;
+      BootLogStart(FALSE);Inject=Case;
       if(Case==3)BootLogReturned();else if(Case==4)BootLogStage("USB",EFI_SUCCESS);
       assert(!"lost BootServices must halt before the caller resumes");
     }
     assert(mBootLogExited);assert(Closes==(Case==3?1:0));
   }
-  Reset();assert(!setjmp(Halt));BootLogStart();ObserveNative("ClockDxe",TRUE);
+  Reset();assert(!setjmp(Halt));BootLogStart(FALSE);ObserveNative("ClockDxe",TRUE);
   assert(SmmuCalls==1&&MappingCalls==1&&ClockCalls==1&&ObserveOrder==3);BootLogReturned();
   for(UINT32 Case=1;Case<=6;++Case){
-    Reset();assert(!setjmp(Halt));BootLogStart();ObserveInject=Case;
+    Reset();assert(!setjmp(Halt));BootLogStart(FALSE);ObserveInject=Case;
     if(!setjmp(Halt)){ObserveNative("ClockDxe",TRUE);assert(!"observer lifetime/retention must halt");}
     assert(SmmuCalls==1&&MappingCalls==(Case>2));
     assert(ClockCalls==(Case>4));

@@ -113,7 +113,7 @@ STATIC VOID BootLogStage(CONST CHAR8 *Name,EFI_STATUS Status) {
     DEBUG((DEBUG_WARN,"PIANO_PRODUCT_BOOTLOG status=%r stage=%a painting_disabled=1\n",Paint,Name));
   }
 }
-STATIC VOID BootLogStart(VOID) {
+STATIC VOID BootLogStart(BOOLEAN Dark) {
   EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop=NULL;UINT64 First,Last;
   if(!BootLogAlive())CpuDeadLoop();
   UINT64 Frequency=GetPerformanceCounterProperties(&First,&Last);
@@ -125,7 +125,7 @@ STATIC VOID BootLogStart(VOID) {
   if(Status!=EFI_SUCCESS || mBootLogExitEvent==NULL){BootLogReturned();return;}
   Status=gBS->LocateProtocol(&gEfiGraphicsOutputProtocolGuid,NULL,(VOID **)&Gop);
   if(!BootLogAlive())CpuDeadLoop();
-  if(Status==EFI_SUCCESS)Status=PianoProductBootLogInitialize(Gop,BootLogAlive);
+  if(Status==EFI_SUCCESS)Status=PianoProductBootLogInitialize(Gop,BootLogAlive,Dark);
   if(!BootLogAlive())CpuDeadLoop();
   mBootLogEnabled=Status==EFI_SUCCESS;
   BootLogStage("DISPLAY",Status);BootLogStage("PAYLOAD",EFI_NOT_STARTED);
@@ -681,15 +681,19 @@ STATIC EFI_STATUS StartInstalledLinux(EFI_HANDLE Image){
 }
 EFI_STATUS EFIAPI PianoProductCoreEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *SystemTable) {
   if(Image==NULL || SystemTable==NULL)return EFI_INVALID_PARAMETER;
-  BootLogStart();
   // Use the device tree from the validated BootShim handoff.
   PIANO_PRODUCT_PAYLOAD_VIEW Source={0};CONST VOID *Fdt=NULL;
   mPayloadStep=L"CORE APP";
   EFI_STATUS Status=PianoProductAcquireSimpleInit(&Source,&Fdt);
+  BOOLEAN Dark=FALSE;
   if(Status==EFI_SUCCESS) {
     mPayloadStep=L"CORE FDT";
     mStartupTarget=PianoProductPayloadBootTarget();
+    Dark=PianoProductPayloadBootTheme()==PIANO_PRODUCT_BOOT_THEME_DARK;
   }
+  // Establish the display owner after the validated handoff supplies the theme.
+  // Payload failures still receive the light diagnostic page below.
+  BootLogStart(Dark);
   if(Source.Lease!=NULL){EFI_STATUS Release=PianoProductReleaseSimpleInit(&Source);if(Release!=EFI_SUCCESS)FailStop(Release);}
   if(Status==EFI_SUCCESS && Fdt==NULL)Status=EFI_COMPROMISED_DATA;
   if(Status!=EFI_SUCCESS){

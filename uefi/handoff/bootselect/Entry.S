@@ -41,6 +41,8 @@ _start:
   adr x3, __image_end
   adr x9, _start
   sub x3, x3, x9
+  sub sp, sp, #16
+  mov x4, sp
   bl PianoBootSelectEntry
   tbnz w0, #31, .Lstop
   mov w21, w0
@@ -80,8 +82,8 @@ _start:
   adr x10, .Lrecord_magic
   ldp x8, x9, [x10]
   stp x8, x9, [x21]
-  mov w8, #2
-  mov w9, #64
+  mov w8, #3
+  mov w9, #72
   stp w8, w9, [x21, #16]
   ldr x8, [x20, #72]
   add x8, x19, x8
@@ -90,8 +92,10 @@ _start:
   ldr x9, [x20, #88]
   stp x19, x9, [x21, #40]
   str x28, [x21, #56]
+  ldr w8, [sp]
+  str x8, [x21, #64]
   mov x0, x21
-  mov x1, #64
+  mov x1, #72
   bl PianoBootSelectCleanPoC
   ldr x4, [x20, #48]
   add x4, x19, x4

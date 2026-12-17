@@ -16,7 +16,9 @@ STATIC EFI_STATUS EFIAPI Blt(EFI_GRAPHICS_OUTPUT_PROTOCOL *G,EFI_GRAPHICS_OUTPUT
   (VOID)G;assert(Live&&Pixel);assert(Op==EfiBltVideoFill&&!Sx&&!Sy&&!Delta);
   assert(X<Width&&Y<Height&&W&&H&&W<=Width-X&&H<=Height-Y);
   ++Calls;if(Calls==LoseAt)Live=FALSE;if(Calls==FailAt)return Inject;
-  if(Pixel->Red==255&&Pixel->Green==255&&Pixel->Blue==255&&H%10==0&&W==402*(H/10)){
+  BOOLEAN Light=Pixel->Red==255&&Pixel->Green==255&&Pixel->Blue==255;
+  BOOLEAN Dark=Pixel->Red==16&&Pixel->Green==20&&Pixel->Blue==19;
+  if((Light||Dark)&&H%10==0&&W==402*(H/10)){
     if(!PanelClears){PanelX=(UINT32)X;PanelY=(UINT32)Y;Pitch=(UINT32)H;}++PanelClears;
   }
   for(UINTN Row=Y;Row<Y+H;++Row)for(UINTN Column=X;Column<X+W;++Column)Pixels[Row*Width+Column]=*Pixel;
@@ -49,13 +51,19 @@ STATIC CONST TEST_GLYPH Alphabet[]={
   {'W',{0x3f,0x40,0x38,0x40,0x3f}},{'X',{0x63,0x14,0x08,0x14,0x63}},
   {'Y',{0x07,0x08,0x70,0x08,0x07}},{'-',{8,8,8,8,8}},{' ',{0,0,0,0,0}}
 };
-STATIC VOID ExpectTextAt(UINT32 X,UINT32 Y,UINT32 Scale,CONST CHAR8 *Expected){
+STATIC BOOLEAN HasColor(UINT8 R,UINT8 G,UINT8 B){
+  for(UINTN I=0;I<(UINTN)Width*Height;++I)
+    if(Pixels[I].Red==R&&Pixels[I].Green==G&&Pixels[I].Blue==B)return TRUE;
+  return FALSE;
+}
+STATIC VOID ExpectTextAtColor(UINT32 X,UINT32 Y,UINT32 Scale,UINT8 BgR,UINT8 BgG,UINT8 BgB,
+                              CONST CHAR8 *Expected){
   assert(Scale&&X<Width&&Y<Height&&7*Scale<=Height-Y);
   assert(strlen(Expected)*6*Scale<=Width-X);
   for(UINT32 I=0;Expected[I];++I){UINT8 Columns[5]={0};
     for(UINT32 C=0;C<5;++C)for(UINT32 R=0;R<7;++R){
       EFI_GRAPHICS_OUTPUT_BLT_PIXEL P=Pixels[(Y+R*Scale)*Width+X+(I*6+C)*Scale];
-      if(P.Red!=255||P.Green!=255||P.Blue!=255)Columns[C]|=(UINT8)(1U<<R);
+      if(P.Red!=BgR||P.Green!=BgG||P.Blue!=BgB)Columns[C]|=(UINT8)(1U<<R);
     }
     BOOLEAN Matched=FALSE;
     for(UINTN G=0;G<ARRAY_SIZE(Alphabet);++G)if(Alphabet[G].Ch==Expected[I]){
@@ -64,9 +72,16 @@ STATIC VOID ExpectTextAt(UINT32 X,UINT32 Y,UINT32 Scale,CONST CHAR8 *Expected){
     assert(Matched);
   }
 }
+STATIC VOID ExpectTextAt(UINT32 X,UINT32 Y,UINT32 Scale,CONST CHAR8 *Expected){
+  ExpectTextAtColor(X,Y,Scale,255,255,255,Expected);
+}
 STATIC VOID ExpectText(UINT32 Row,UINT32 CharacterColumn,CONST CHAR8 *Expected){
   UINT32 Scale=Pitch/10,Y=PanelY+Row*Pitch,X=PanelX+6*Scale+CharacterColumn*6*Scale;
   ExpectTextAt(X,Y,Scale,Expected);
+}
+STATIC VOID ExpectDarkText(UINT32 Row,UINT32 CharacterColumn,CONST CHAR8 *Expected){
+  UINT32 Scale=Pitch/10,Y=PanelY+Row*Pitch,X=PanelX+6*Scale+CharacterColumn*6*Scale;
+  ExpectTextAtColor(X,Y,Scale,16,20,19,Expected);
 }
 STATIC VOID ExpectCode(UINT32 Row,CONST CHAR8 *Elapsed,CONST CHAR8 *Expected){
   UINT32 Columns=(UINT32)strlen(Elapsed);if(Columns<8)Columns=8;
@@ -84,7 +99,7 @@ int main(int Argc,char **Argv){
   assert(PianoProductBootLogStage("DISPLAY",EFI_SUCCESS,0)==EFI_NOT_STARTED);
   Reset(3200,2136);Info.HorizontalResolution=Width;Info.VerticalResolution=Height;
   PIANO_SPLASH_REPORT Splash;assert(PianoProductDrawSplash(&Gop,Alive,&Splash)==EFI_SUCCESS);
-  assert(PianoProductBootLogInitialize(&Gop,Alive)==EFI_SUCCESS&&PanelClears==6);
+  assert(PianoProductBootLogInitialize(&Gop,Alive,FALSE)==EFI_SUCCESS&&PanelClears==6);
   assert(PanelX==Width*6/100&&PanelX==Splash.HintX&&Pitch==50&&PanelY==1281&&PanelY+6*Pitch<Splash.HintY);
   assert(PanelY>Splash.WordmarkY+7*Splash.WordmarkScale+Height/65+7*(Height/350));
   STATIC CONST CHAR8 *Names[]={"DISPLAY","PAYLOAD","INPUT","UFS","USB","MENU"};
@@ -122,7 +137,7 @@ int main(int Argc,char **Argv){
     ExpectTextAt(X,Y+158*Scale,Scale,"                  ");
 
     // The previous matching failed stage must not survive renderer initialization.
-    assert(PianoProductBootLogInitialize(&Gop,Alive)==EFI_SUCCESS);
+    assert(PianoProductBootLogInitialize(&Gop,Alive,FALSE)==EFI_SUCCESS);
     assert(PianoProductBootLogMessage(L"未能启动系统",L"存储初始化失败",EFI_DEVICE_ERROR,TRUE)==EFI_SUCCESS);
     ExpectTextAt(X,Y+140*Scale,Scale,"0X8000000000000007");
     ExpectTextAt(X,Y+158*Scale,Scale,"                  ");
@@ -146,14 +161,14 @@ int main(int Argc,char **Argv){
   for(UINTN I=0;I<ARRAY_SIZE(Sizes);++I){
     Reset(Sizes[I][0],Sizes[I][1]);Info.HorizontalResolution=Width;Info.VerticalResolution=Height;
     assert(PianoProductDrawSplash(&Gop,Alive,&Splash)==EFI_SUCCESS);
-    assert(PianoProductBootLogInitialize(&Gop,Alive)==EFI_SUCCESS&&PanelClears==6);
+    assert(PianoProductBootLogInitialize(&Gop,Alive,FALSE)==EFI_SUCCESS&&PanelClears==6);
     assert(PanelY+6*Pitch<Splash.HintY);
     assert(PanelX==Width*6/100&&PanelX==Splash.HintX);
     assert(PianoProductBootLogStage("UFS",EFI_NOT_FOUND,MAX_UINT64)==EFI_SUCCESS);ExpectText(3,9,"UNAVAILABLE");ExpectText(3,23,"18446744073709551615 MS");ExpectCode(3,"18446744073709551615 MS","0X800000000000000E");
   }
   for(UINT32 Case=0;Case<4;++Case){
     Reset(800,600);Info.HorizontalResolution=Width;Info.VerticalResolution=Height;
-    assert(PianoProductBootLogInitialize(&Gop,Alive)==EFI_SUCCESS);
+    assert(PianoProductBootLogInitialize(&Gop,Alive,FALSE)==EFI_SUCCESS);
     if(Case==0){FailAt=Calls+10;Inject=EFI_DEVICE_ERROR;}
     if(Case==1){FailAt=Calls+10;Inject=EFI_WARN_UNKNOWN_GLYPH;}
     if(Case==2)LoseAt=Calls+10;
@@ -162,13 +177,28 @@ int main(int Argc,char **Argv){
     assert(PianoProductBootLogStage("USB",EFI_SUCCESS,1)==Expected);
     Previous=Calls;assert(PianoProductBootLogStage("USB",EFI_SUCCESS,1)==Expected&&Calls==Previous);
   }
+  Reset(3200,2136);Info.HorizontalResolution=Width;Info.VerticalResolution=Height;
+  assert(PianoProductDrawSplashTheme(&Gop,Alive,&Splash,TRUE)==EFI_SUCCESS);
+  assert(PianoProductBootLogInitialize(&Gop,Alive,TRUE)==EFI_SUCCESS&&PanelClears==6);
+  assert(Pixels[PanelY*Width+PanelX].Red==16&&Pixels[PanelY*Width+PanelX].Green==20&&
+    Pixels[PanelY*Width+PanelX].Blue==19);
+  ExpectDarkText(0,0,"DISPLAY");ExpectDarkText(0,9,"--");
+  assert(PianoProductBootLogStage("DISPLAY",EFI_SUCCESS,0)==EFI_SUCCESS);
+  ExpectDarkText(0,9,"OK");ExpectDarkText(0,23,"0 MS");
+  assert(PianoProductBootLogMessage(L"正在启动 AuxOS",L"等待 ESP 上的应用",EFI_SUCCESS,FALSE)==EFI_SUCCESS);
+  assert(Pixels[0].Red==16&&Pixels[0].Green==20&&Pixels[0].Blue==19);
+  assert(HasColor(85,219,199)&&HasColor(224,227,225)&&HasColor(190,201,197)&&HasColor(169,172,170));
+  assert(PianoProductBootLogStage("USB",EFI_DEVICE_ERROR,710)==EFI_SUCCESS);
+  assert(PianoProductBootLogMessage(L"未能启动系统",L"USB 初始化失败",EFI_DEVICE_ERROR,TRUE)==EFI_SUCCESS);
+  assert(Pixels[0].Red==16&&Pixels[0].Green==20&&Pixels[0].Blue==19);
+  assert(HasColor(240,242,240)&&HasColor(154,169,165));
   Reset(800,600);Info.HorizontalResolution=Width;Info.VerticalResolution=Height;FailAt=10;Inject=EFI_NOT_READY;
-  assert(PianoProductBootLogInitialize(&Gop,Alive)==EFI_NOT_READY);Previous=Calls;
+  assert(PianoProductBootLogInitialize(&Gop,Alive,FALSE)==EFI_NOT_READY);Previous=Calls;
   assert(PianoProductBootLogStage("DISPLAY",EFI_SUCCESS,0)==EFI_NOT_READY&&Calls==Previous);
-  assert(PianoProductBootLogInitialize(NULL,Alive)==EFI_INVALID_PARAMETER);
-  assert(PianoProductBootLogInitialize(&Gop,NULL)==EFI_INVALID_PARAMETER);
+  assert(PianoProductBootLogInitialize(NULL,Alive,FALSE)==EFI_INVALID_PARAMETER);
+  assert(PianoProductBootLogInitialize(&Gop,NULL,FALSE)==EFI_INVALID_PARAMETER);
   Info.HorizontalResolution=400;Previous=Calls;
-  assert(PianoProductBootLogInitialize(&Gop,Alive)==EFI_UNSUPPORTED&&Calls==Previous);
-  Live=FALSE;assert(PianoProductBootLogInitialize(&Gop,Alive)==EFI_ABORTED&&Calls==Previous);
-  free(Pixels);puts("Boot-log GOP pixels, visible stages, failure status, bounds and Blt/EBS fences passed");return 0;
+  assert(PianoProductBootLogInitialize(&Gop,Alive,FALSE)==EFI_UNSUPPORTED&&Calls==Previous);
+  Live=FALSE;assert(PianoProductBootLogInitialize(&Gop,Alive,FALSE)==EFI_ABORTED&&Calls==Previous);
+  free(Pixels);puts("Boot-log GOP light/dark pixels, visible stages, failure status, bounds and Blt/EBS fences passed");return 0;
 }

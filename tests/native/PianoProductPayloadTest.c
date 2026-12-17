@@ -110,18 +110,28 @@ int main(int argc,char **argv){
   bank[IMAGE_SECOND+700]^=1;assert(PianoProductValidateSimpleInit(&v)==EFI_SECURITY_VIOLATION);bank[IMAGE_SECOND+700]^=1;
   assert(PianoProductReleaseSimpleInit(&v)==EFI_SUCCESS);
   for(UINT32 Target=1;Target<=4;++Target){
-    embedded->Version=2;embedded->BootTarget=Target;
-    assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SUCCESS && PianoProductPayloadBootTarget()==Target);
+    embedded->Version=2;embedded->HeaderBytes=64;embedded->BootTarget=Target;embedded->Theme=1;
+    assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SUCCESS &&
+      PianoProductPayloadBootTarget()==Target && PianoProductPayloadBootTheme()==PIANO_PRODUCT_BOOT_THEME_LIGHT);
     assert(PianoProductValidateSimpleInit(&v)==EFI_SUCCESS);
     embedded->BootTarget=Target==1?2:1;
     assert(PianoProductValidateSimpleInit(&v)==EFI_MEDIA_CHANGED);
     embedded->BootTarget=Target;
-    assert(PianoProductReleaseSimpleInit(&v)==EFI_SUCCESS && PianoProductPayloadBootTarget()==Target);
+    assert(PianoProductReleaseSimpleInit(&v)==EFI_SUCCESS && PianoProductPayloadBootTarget()==Target &&
+      PianoProductPayloadBootTheme()==PIANO_PRODUCT_BOOT_THEME_LIGHT);
   }
-  embedded->BootTarget=4;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SUCCESS);
-  assert(PianoProductReleaseSimpleInit(&v)==EFI_SUCCESS);
+  embedded->Version=3;embedded->HeaderBytes=sizeof(*embedded);embedded->BootTarget=4;embedded->Theme=1;
+  assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SUCCESS && PianoProductPayloadBootTarget()==4 &&
+    PianoProductPayloadBootTheme()==PIANO_PRODUCT_BOOT_THEME_DARK);
+  embedded->Theme=0;assert(PianoProductValidateSimpleInit(&v)==EFI_MEDIA_CHANGED);
+  embedded->Theme=1;assert(PianoProductValidateSimpleInit(&v)==EFI_SUCCESS);
+  embedded->Theme=2;assert(PianoProductValidateSimpleInit(&v)==EFI_SECURITY_VIOLATION);
+  embedded->Theme=1;assert(PianoProductReleaseSimpleInit(&v)==EFI_SUCCESS &&
+    PianoProductPayloadBootTheme()==PIANO_PRODUCT_BOOT_THEME_DARK);
+  embedded->HeaderBytes=64;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SECURITY_VIOLATION);
+  embedded->HeaderBytes=sizeof(*embedded);
   embedded->BootTarget=0;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SECURITY_VIOLATION);
   embedded->BootTarget=5;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_SECURITY_VIOLATION);
   init(argv[1]);mGeneration=MAX_UINTN;assert(PianoProductAcquireSimpleInit(&v,NULL)==EFI_OUT_OF_RESOURCES);
-  puts("Product payload actual C: bounded handoff/FDT/APPv1/digests/PE, stale loans and no-free release passed; no hardware.");return 0;
+  puts("Product payload actual C: bounded handoff/FDT/APPv1/digests/PE/theme compatibility, stale loans and no-free release passed; no hardware.");return 0;
 }
