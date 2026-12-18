@@ -96,21 +96,38 @@ def prepare_defaults(root, si):
 	conf_set_boolean_inc("gui.driver.pointer.use_first",false,0,0,true);
 #endif
 '''
-    anchor = '\tdef_fp=NULL,def_path=NULL;\n\tload_default();'
-    replacement = '\tdef_fp=NULL,def_path=NULL;\n' + defaults + '\tload_default();'
-    if replacement not in text:
+    anchor = '\tdef_fp=NULL,def_path=NULL;\n'
+    if text.count(defaults) == 0:
         if text.count(anchor) != 1:
             raise ValueError('Unexpected SimpleInit config initialization')
-        config_c.write_text(text.replace(anchor, replacement, 1))
+        text = text.replace(anchor, anchor + defaults, 1)
+    elif text.count(defaults) != 1:
+        raise ValueError('Duplicated SimpleInit default configuration')
+    config_c.write_text(text)
     text = config_c.read_text()
     # Product settings belong only to our directory on persist. Do not scan
     # factory partitions or pick an arbitrary writable filesystem for saving.
     begin = text.index('\tload_default();', text.index('int confd_init()'))
     end = text.index('\tif(!def_fp||!def_path)', begin)
-    existing = text[begin:end]
-    if '#if defined(PIANO_PRODUCT_GUI_PUMP)' not in existing:
-        product = '''#if defined(PIANO_PRODUCT_GUI_PUMP) && PIANO_PRODUCT_GUI_PUMP
-	fsvol_info *esp=fsvol_lookup_by_part_label("sunuefi_esp");
+    product_header = '#if defined(PIANO_PRODUCT_GUI_PUMP) && PIANO_PRODUCT_GUI_PUMP\n'
+    product_else = '#else\n'
+    product = '''	fsvol_info *esp=fsvol_lookup_by_part_label("sunuefi_esp");
+	if(!esp)esp=fsvol_lookup_by_fs_label("SUNUEFI_ESP");
+	if(!esp&&(vs=fsvol_get_volumes())){
+		for(i=0;vs[i];i++){
+			if(!fs_has_vol_feature(vs[i]->features,FSVOL_FILES)||
+			   fs_has_vol_feature(vs[i]->features,FSVOL_REMOVABLE))continue;
+			if(fsvol_open_volume(vs[i],&f)!=0)continue;
+			fsh *file=NULL;
+			int found=fs_open(f,&file,"/sunuefi/simpleinit.uefi.cfg",FILE_FLAG_READ);
+			if(file)fs_close(&file);
+			fs_close(&f);
+			if(found!=0)continue;
+			if(esp){esp=NULL;break;}
+			esp=vs[i];
+		}
+		free(vs);
+	}
 	if(esp&&fsvol_open_volume(esp,&f)==0){
 		fsh *directory=NULL;
 		if(fs_open(f,&directory,"sunuefi",FILE_FLAG_FOLDER|FILE_FLAG_CREATE|0700)==0){
@@ -121,10 +138,34 @@ def prepare_defaults(root, si):
 		}
 		if(f)fs_close(&f);
 	}
-#else
 '''
-        text = text[:begin] + product + existing + '#endif\n' + text[end:]
-        config_c.write_text(text)
+    previous_product = '''	fsvol_info *esp=fsvol_lookup_by_part_label("sunuefi_esp");
+	if(esp&&fsvol_open_volume(esp,&f)==0){
+		fsh *directory=NULL;
+		if(fs_open(f,&directory,"sunuefi",FILE_FLAG_FOLDER|FILE_FLAG_CREATE|0700)==0){
+			fs_close(&directory);
+			conf_load_file(f,"/sunuefi/simpleinit.uefi.cfg");
+			set_default(f,"/sunuefi/simpleinit.uefi.cfg");
+			f=NULL;
+		}
+		if(f)fs_close(&f);
+	}
+'''
+    wrappers = (product_header + product + product_else,
+                product_header + previous_product + product_else)
+    previous = next((item for item in wrappers if text[:begin].endswith(item)), None)
+    if previous:
+        start = begin - len(previous)
+        if not text[:end].endswith('#endif\n'):
+            raise ValueError('Unexpected SimpleInit product config terminator')
+        fallback = text[begin:end - len('#endif\n')]
+    else:
+        start = begin
+        fallback = text[begin:end]
+        if product_header + '\tfsvol_info ' in text[text.index('int confd_init()'):begin]:
+            raise ValueError('Unexpected or modified SimpleInit product config hook')
+    text = text[:start] + wrappers[0] + fallback + '#endif\n' + text[end:]
+    config_c.write_text(text)
     text=config_c.read_text()
     text=text.replace('int confd_quit(){\n\treturn -1;\n}',
         'int confd_quit(){\n\tif(def_fp)fs_close(&def_fp);\n\tif(def_path)free(def_path);\n\tdef_path=NULL;\n\treturn 0;\n}')
@@ -359,7 +400,7 @@ def main():
 [LibraryClasses.common.UEFI_APPLICATION, LibraryClasses.common.UEFI_DRIVER, LibraryClasses.common.DXE_DRIVER]
   PianoProductPumpLib|MdePkg/Library/PianoProductPumpLib/PianoProductPumpLib.inf
 [BuildOptions]
-  GCC:*_CLANGDWARF_AARCH64_CC_FLAGS = -DPIANO_PRODUCT_GUI_PUMP=1
+  GCC:*_CLANGDWARF_AARCH64_CC_FLAGS = -DPIANO_PRODUCT_GUI_PUMP=1 -O2
 '''
     build.mkdir(parents=True, exist_ok=True)
     (build / 'SunSimpleInit.dsc').write_text(dsc)

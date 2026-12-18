@@ -100,9 +100,8 @@ _start:
   stp x8, x9, [x21, #24]
   ldr x9, [x20, #88]
   stp x19, x9, [x21, #40]
-  str x28, [x21, #56]
   ldr w8, [sp]
-  str x8, [x21, #64]
+  stp x28, x8, [x21, #56]
   mov x0, x21
   mov x1, #72
   bl PianoBootSelectCleanPoC

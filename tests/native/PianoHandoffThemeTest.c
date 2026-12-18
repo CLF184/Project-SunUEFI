@@ -11,6 +11,9 @@ int main(VOID) {
   Record[20] = 72;
   Record[64] = 1;
   assert(PianoProductHandoffThemeIsDark(Record));
+  Record[68] = 1;
+  assert(!PianoProductHandoffThemeIsDark(Record));
+  Record[68] = 0;
   Record[64] = 0;
   assert(!PianoProductHandoffThemeIsDark(Record));
   Record[64] = 2;

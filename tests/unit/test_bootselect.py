@@ -374,7 +374,7 @@ harness_start:
   mov x3, #0x3333
   ldr x9, =0xA7FFF100
   ldr x10, =0x1122334455667788
-  mov x11, #4
+  mov x11, #5
 1: stp x10,x10,[x9],#16
   subs x11,x11,#1
   b.ne 1b
@@ -418,7 +418,7 @@ normal_marker:
   b.ne fail
   ldr x9,=0xA7FFF100
   ldr x10,=0x1122334455667788
-  mov x11,#8
+  mov x11,#10
 2: ldr x8,[x9],#8
   cmp x8,x10
   b.ne fail

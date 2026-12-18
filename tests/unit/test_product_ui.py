@@ -14,6 +14,7 @@ ROOT=Path(__file__).resolve().parents[2]
 HOST_PROCESSOR_BIND='AArch64' if platform.machine() in ('aarch64','arm64') else 'X64'
 sys.path.insert(0,str(ROOT/'tools'))
 import prepare_product_ui as prepare
+import prepare_simpleinit as simple
 BASE=ROOT/prepare.BASE
 
 def function(text,name):
@@ -143,6 +144,53 @@ class ProductUiTests(unittest.TestCase):
             for relative,values in expected.items():
                 text=(root/(prepare.SI+relative)).read_text()
                 for value in values:self.assertIn(value,text,relative)
+    def test_simpleinit_product_config_migration_and_optimization(self):
+        with tempfile.TemporaryDirectory(prefix='piano-simpleinit-config-') as out:
+            root=Path(out);si=root/'upstream/simple-init'
+            for relative in ('src/main/uefimain.c','src/confd/uefi.c','src/filesystem/volume/uefi.c',
+                             'src/filesystem/layer/uefi.c','src/confd/file.c'):
+                destination=si/relative;destination.parent.mkdir(parents=True,exist_ok=True)
+                shutil.copyfile(ROOT/'upstream/simple-init'/relative,destination)
+            (root/'config').mkdir()
+            (si/'root/etc').mkdir(parents=True)
+            shutil.copyfile(ROOT/'config/simpleinit.static.uefi.cfg',root/'config/simpleinit.static.uefi.cfg')
+            simple.prepare_filesystem(si);simple.prepare_defaults(root,si)
+            expected={relative:(si/relative).read_bytes() for relative in (
+                'src/confd/uefi.c','src/filesystem/layer/uefi.c')}
+            self.assertIn('mode|=EFI_FILE_MODE_CREATE|EFI_FILE_MODE_WRITE;',
+                          expected['src/filesystem/layer/uefi.c'].decode())
+            config=expected['src/confd/uefi.c'].decode()
+            for value in ('fsvol_lookup_by_part_label("sunuefi_esp")',
+                          'fsvol_lookup_by_fs_label("SUNUEFI_ESP")','fsvol_get_volumes()',
+                          'FSVOL_REMOVABLE','free(vs);'):
+                self.assertIn(value,config)
+            simple.prepare_filesystem(si);simple.prepare_defaults(root,si)
+            for relative,value in expected.items():
+                self.assertEqual((si/relative).read_bytes(),value)
+            legacy='''#if defined(PIANO_PRODUCT_GUI_PUMP) && PIANO_PRODUCT_GUI_PUMP
+	fsvol_info *esp=fsvol_lookup_by_part_label("sunuefi_esp");
+	if(esp&&fsvol_open_volume(esp,&f)==0){
+		fsh *directory=NULL;
+		if(fs_open(f,&directory,"sunuefi",FILE_FLAG_FOLDER|FILE_FLAG_CREATE|0700)==0){
+			fs_close(&directory);
+			conf_load_file(f,"/sunuefi/simpleinit.uefi.cfg");
+			set_default(f,"/sunuefi/simpleinit.uefi.cfg");
+			f=NULL;
+		}
+		if(f)fs_close(&f);
+	}
+#else
+'''
+            path=si/'src/confd/uefi.c';current=path.read_text()
+            start=current.index('#if defined(PIANO_PRODUCT_GUI_PUMP) && PIANO_PRODUCT_GUI_PUMP\n\tfsvol_info')
+            limit=current.index('\tif(!def_fp||!def_path)',start)
+            self.assertTrue(current[:limit].endswith('#endif\n'))
+            fallback=current[current.index('\tload_default();',start):limit-len('#endif\n')]
+            path.write_text(current[:start]+legacy+fallback+'#endif\n'+current[limit:])
+            simple.prepare_defaults(root,si)
+            self.assertEqual(path.read_bytes(),expected['src/confd/uefi.c'])
+            source=(ROOT/'tools/prepare_simpleinit.py').read_text()
+            self.assertIn('GCC:*_CLANGDWARF_AARCH64_CC_FLAGS = -DPIANO_PRODUCT_GUI_PUMP=1 -O2',source)
     def test_actual_source_normal_cleanup(self):
         with tempfile.TemporaryDirectory(prefix='piano-product-ui-')as out:
             # Pinned upstream files, the recorded firmware patches, then the hooks, as the build does
