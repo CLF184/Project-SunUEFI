@@ -104,6 +104,7 @@ def build_selector(output):
     data = binary.read_bytes()
     data += bytes(align(len(data), 16) - len(data))
     require(labels.get('_start') == 0 and labels['__image_end'] == labels['__stack_end'] and
+            labels['__bss_start'] <= labels['__bss_end'] <= labels['__stack_start'] and
             8192 < labels['__image_end'] < 65536 and len(data) <= labels['__stack_start'] and
             labels['bootselect_metadata'] % 16 == 0 and labels['bootselect_metadata'] + 128 <= len(data) and
             data[labels['bootselect_metadata']:labels['bootselect_metadata'] + 128] == bytes(128),

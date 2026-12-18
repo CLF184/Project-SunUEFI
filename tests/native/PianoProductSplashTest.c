@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 STATIC EFI_GRAPHICS_OUTPUT_BLT_PIXEL *Pixels;
-STATIC UINT32 Width,Height,Calls,FailAt,LoseAt;
+STATIC UINT32 Width,Height,Calls,FailAt,LoseAt,MaxBottom;
 STATIC BOOLEAN Live;
 STATIC EFI_STATUS Inject;
 STATIC BOOLEAN EFIAPI Alive(VOID){return Live;}
@@ -14,6 +14,7 @@ STATIC EFI_STATUS EFIAPI Blt(EFI_GRAPHICS_OUTPUT_PROTOCOL *G,EFI_GRAPHICS_OUTPUT
  (VOID)G;assert(Live);assert(P);assert(Op==EfiBltVideoFill);assert(!Sx&&!Sy&&!Delta);
  assert(X<Width&&Y<Height&&W&&H&&W<=Width-X&&H<=Height-Y);
  ++Calls;if(Calls==LoseAt)Live=FALSE;if(Calls==FailAt)return Inject;
+ if((UINT32)(Y+H)>MaxBottom)MaxBottom=(UINT32)(Y+H);
  for(UINTN Row=Y;Row<Y+H;++Row)for(UINTN Col=X;Col<X+W;++Col)Pixels[Row*Width+Col]=*P;
  return EFI_SUCCESS;
 }
@@ -24,7 +25,7 @@ STATIC VOID Preview(CONST CHAR8 *Path){
 }
 STATIC VOID Reset(UINT32 W,UINT32 H){
  free(Pixels);Width=W;Height=H;Pixels=calloc((UINTN)W*H,sizeof(*Pixels));assert(Pixels);
- Calls=FailAt=LoseAt=0;Live=TRUE;Inject=EFI_DEVICE_ERROR;
+ Calls=FailAt=LoseAt=MaxBottom=0;Live=TRUE;Inject=EFI_DEVICE_ERROR;
 }
 int main(int Argc,char **Argv){
  EFI_GRAPHICS_OUTPUT_MODE_INFORMATION Info={0};EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE Mode={0};
@@ -54,6 +55,9 @@ int main(int Argc,char **Argv){
  assert(HintPixels>3000&&KeysPixels>8000);
 #endif
  if(Argc==2)Preview(Argv[1]);
+ Reset(3200,2136);Info.HorizontalResolution=Width;Info.VerticalResolution=Height;
+ assert(PianoProductDrawSplashThemeClip(&Gop,Alive,&R,TRUE,1010)==EFI_SUCCESS);
+ assert(MaxBottom==1010&&R.Height==2136&&Pixels[1500*Width].Red==0);
  for(UINT32 Case=0;Case<4;++Case){
    Reset(800,600);Info.HorizontalResolution=Width;Info.VerticalResolution=Height;
    if(Case==0){assert(PianoProductDrawSplashTheme(&Gop,Alive,&R,FALSE)==EFI_SUCCESS);continue;}

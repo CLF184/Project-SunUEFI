@@ -15,3 +15,7 @@ typedef struct {
 EFI_STATUS PianoProductDrawSplashTheme(EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop,
                                       PIANO_SPLASH_ALIVE Alive,PIANO_SPLASH_REPORT *Report,
                                       BOOLEAN Dark);
+// Same layout as the full splash, but clips writes to HeightLimit rows.
+EFI_STATUS PianoProductDrawSplashThemeClip(EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop,
+                                          PIANO_SPLASH_ALIVE Alive,PIANO_SPLASH_REPORT *Report,
+                                          BOOLEAN Dark,UINT32 HeightLimit);

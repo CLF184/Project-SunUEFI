@@ -206,6 +206,15 @@ class BootSelectTests(unittest.TestCase):
             self.assertEqual(self.lib.PianoEarlySplashAllowed(buffer), 0)
         self.assertEqual(self.lib.PianoEarlySplashAllowed(ctypes.create_string_buffer(dtb())), 0)
 
+    def test_choice_redraw_uses_changed_regions_and_handoff_keeps_notice(self):
+        source = (SOURCE / 'EarlySplash.c').read_text(encoding='utf-8')
+        self.assertIn('FillPixels', source)
+        self.assertIn('FlushRect(CHOICE_ROW_X', source)
+        self.assertIn('UpdateChoiceCountdown(Seconds,Theme)', source)
+        self.assertIn('UpdateChoiceSelection(Previous,Selected,ClearCountdown,Theme)', source)
+        self.assertIn('if(mChoiceRendered)return;', source)
+        self.assertNotIn('PianoEarlyDrawChoiceTheme(Selected,Seconds,HaveKeys,0', source)
+
     def test_metadata_and_nonoverlap_admission(self):
         m = meta()
         self.assertEqual(ctypes.sizeof(m), 128)
@@ -237,17 +246,27 @@ class BootSelectTests(unittest.TestCase):
         out, values = self.cross_build()
         self.assertEqual(values['_start'], 0)
         self.assertEqual(values['__stack_end'] - values['__stack_start'], 8192)
+        self.assertEqual(values['__image_end'], values['__stack_end'])
         self.assertGreaterEqual(values['__image_end'], values['__stack_end'])
         self.assertGreater(values['__image_end'], (out / 'bootselect.bin').stat().st_size)
+        self.assertLess(values['__bss_start'], values['__bss_end'])
+        self.assertLessEqual(values['__bss_end'], values['__stack_start'])
+        self.assertGreaterEqual(values['mChoiceRendered'], values['__bss_start'])
+        self.assertLess(values['mChoiceRendered'], values['__bss_end'])
         self.assertEqual((out / 'bootselect.bin').read_bytes()[values['bootselect_metadata']:values['bootselect_metadata'] + 128], b'\0' * 128)
         reloc = subprocess.check_output([tool('aarch64-linux-gnu-readelf'), '-r', out / 'bootselect.elf'], text=True)
         self.assertNotIn('R_AARCH64_', reloc)
         sections = subprocess.check_output([tool('aarch64-linux-gnu-readelf'), '-SW', out / 'bootselect.elf'], text=True)
         self.assertNotRegex(sections, r'(?m)^\s*\[\s*\d+\]\s+\.(?:data|got|sdata)(?:\.|\s)')
+        self.assertRegex(sections, r'(?m)^\s*\[\s*\d+\]\s+\.bss\s+NOBITS\b')
         disasm = subprocess.check_output([tool('aarch64-linux-gnu-objdump'), '-d', out / 'bootselect.elf'], text=True)
         self.assertIn('dc\tcvac', disasm)
         self.assertNotIn('ic\tivau', disasm)  # NORMAL never modifies executable code.
         self.assertNotIn('\tsmc\t', disasm)
+        entry = (SOURCE / 'Entry.S').read_text(encoding='utf-8')
+        self.assertIn('__bss_start', entry)
+        self.assertIn('__bss_end', entry)
+        self.assertIn('strb wzr, [x9], #1', entry)
 
     def test_qemu_actual_normal_and_recovery_branch(self):
         out, values = self.cross_build()

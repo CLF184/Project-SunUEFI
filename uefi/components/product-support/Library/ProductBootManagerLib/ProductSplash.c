@@ -6,13 +6,14 @@ typedef struct {
   EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop;
   PIANO_SPLASH_ALIVE Alive;
   PIANO_SPLASH_REPORT *Report;
+  UINT32 ClipHeight;
 } CANVAS;
 STATIC EFI_GRAPHICS_OUTPUT_BLT_PIXEL Color(UINT8 R,UINT8 G,UINT8 B) {
   EFI_GRAPHICS_OUTPUT_BLT_PIXEL P={B,G,R,0};return P;
 }
 STATIC EFI_STATUS Rect(CANVAS *C,EFI_GRAPHICS_OUTPUT_BLT_PIXEL P,UINT32 X,UINT32 Y,UINT32 W,UINT32 H) {
   if(!W||!H)return EFI_SUCCESS;
-  if(X>=C->Report->Width||Y>=C->Report->Height||W>C->Report->Width-X||H>C->Report->Height-Y)return EFI_BAD_BUFFER_SIZE;
+  if(X>=C->Report->Width||Y>=C->ClipHeight||W>C->Report->Width-X||H>C->ClipHeight-Y)return EFI_BAD_BUFFER_SIZE;
   if(!C->Alive())return EFI_ABORTED;
   ++C->Report->DrawCalls;
   EFI_STATUS S=C->Gop->Blt(C->Gop,&P,EfiBltVideoFill,0,0,X,Y,W,H,0);
@@ -116,12 +117,14 @@ STATIC EFI_STATUS Text(CANVAS *C,CONST CHAR8 *String,UINT32 X,UINT32 Y,UINT32 Sc
     }
   }return EFI_SUCCESS;
 }
-EFI_STATUS PianoProductDrawSplashTheme(EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop,PIANO_SPLASH_ALIVE Alive,
-                                       PIANO_SPLASH_REPORT *R,BOOLEAN Dark) {
+STATIC EFI_STATUS DrawSplashThemeClip(EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop,PIANO_SPLASH_ALIVE Alive,
+                                      PIANO_SPLASH_REPORT *R,BOOLEAN Dark,UINT32 HeightLimit) {
   if(!Gop||!Gop->Blt||!Gop->Mode||!Gop->Mode->Info||!Alive||!R)return EFI_INVALID_PARAMETER;
   if(!Alive())return EFI_ABORTED;
   *R=(PIANO_SPLASH_REPORT){0};R->Width=Gop->Mode->Info->HorizontalResolution;R->Height=Gop->Mode->Info->VerticalResolution;
   if(R->Width<480||R->Height<320||R->Width>8192||R->Height>8192)return R->Status=EFI_UNSUPPORTED;
+  if(!HeightLimit)HeightLimit=R->Height;
+  if(HeightLimit>R->Height)return R->Status=EFI_INVALID_PARAMETER;
   UINT32 Short=R->Width<R->Height?R->Width:R->Height;
   R->LogoSize=Short*20/100;R->WordmarkScale=Short/50;R->HintScale=Short/400;R->KeysScale=Short/500;
   if(!R->WordmarkScale)R->WordmarkScale=1;if(!R->HintScale)R->HintScale=1;if(!R->KeysScale)R->KeysScale=1;
@@ -130,11 +133,11 @@ EFI_STATUS PianoProductDrawSplashTheme(EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop,PIANO_S
   R->LogoX=(R->Width-GroupWidth)/2;R->LogoY=CenterY-R->LogoSize/2;
   R->WordmarkX=R->LogoX+R->LogoSize+Short/20;R->WordmarkY=CenterY-TitleHeight/2;
   R->HintX=R->Width*6/100;R->HintY=R->Height*89/100;R->KeysY=R->Height*94/100;
-  CANVAS C={Gop,Alive,R};EFI_STATUS S;
+  CANVAS C={Gop,Alive,R,HeightLimit};EFI_STATUS S;
   EFI_GRAPHICS_OUTPUT_BLT_PIXEL Bg=Dark?Color(16,20,19):Color(255,255,255),Gold=Color(255,102,0),Shade=Color(214,82,0),
     White=Dark?Color(224,227,225):Color(64,68,74),Muted=Dark?Color(190,201,197):Color(112,116,122),
     Cyan=Dark?Color(85,219,199):Color(67,73,82);
-  S=Rect(&C,Bg,0,0,R->Width,R->Height);if(S!=EFI_SUCCESS)goto Done;
+  S=Rect(&C,Bg,0,0,R->Width,C.ClipHeight);if(S!=EFI_SUCCESS)goto Done;
   for(UINTN I=0;I<6;++I){SPLASH_POINT D=mSpokes[I],N={-D.Y,D.X};
     SPLASH_POINT Center={(INT32)R->LogoX+(INT32)R->LogoSize/2,(INT32)R->LogoY+(INT32)R->LogoSize/2};
     SPLASH_POINT End={Center.X+D.X*(INT32)R->LogoSize*43/100000,Center.Y+D.Y*(INT32)R->LogoSize*43/100000};
@@ -149,7 +152,20 @@ EFI_STATUS PianoProductDrawSplashTheme(EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop,PIANO_S
   S=Brand(&C,R->WordmarkX,R->WordmarkY,R->WordmarkScale*7,White);if(S!=EFI_SUCCESS)goto Done;
   UINT32 SubScale=Short/350;if(!SubScale)SubScale=1;
   S=Text(&C,mSubtitle,R->WordmarkX,R->WordmarkY+R->WordmarkScale*7+Short/65,SubScale,Muted);if(S!=EFI_SUCCESS)goto Done;
-  S=Text(&C,mSetupHint,R->HintX,R->HintY,R->HintScale,Cyan);if(S!=EFI_SUCCESS)goto Done;
-  S=Text(&C,mKeysHint,R->HintX,R->KeysY,R->KeysScale,Muted);
+  if(R->HintY+7*R->HintScale<=C.ClipHeight) {
+    S=Text(&C,mSetupHint,R->HintX,R->HintY,R->HintScale,Cyan);if(S!=EFI_SUCCESS)goto Done;
+  }
+  if(R->KeysY+7*R->KeysScale<=C.ClipHeight)
+    S=Text(&C,mKeysHint,R->HintX,R->KeysY,R->KeysScale,Muted);
 Done:R->Status=S;return S;
+}
+
+EFI_STATUS PianoProductDrawSplashTheme(EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop,PIANO_SPLASH_ALIVE Alive,
+                                       PIANO_SPLASH_REPORT *R,BOOLEAN Dark) {
+  return DrawSplashThemeClip(Gop,Alive,R,Dark,0);
+}
+
+EFI_STATUS PianoProductDrawSplashThemeClip(EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop,PIANO_SPLASH_ALIVE Alive,
+                                           PIANO_SPLASH_REPORT *R,BOOLEAN Dark,UINT32 HeightLimit) {
+  return DrawSplashThemeClip(Gop,Alive,R,Dark,HeightLimit);
 }

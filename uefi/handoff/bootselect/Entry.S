@@ -27,6 +27,15 @@ _start:
   sub x19, x19, x9
   adr x9, __stack_end
   mov sp, x9
+  // Zero the image BSS: the picker is copied as a flat binary with no loader.
+  adr x9, __bss_start
+  adr x10, __bss_end
+.Lbss_zero:
+  cmp x9, x10
+  b.hs .Lbss_done
+  strb wzr, [x9], #1
+  b .Lbss_zero
+.Lbss_done:
   mrs x9, CurrentEL
   cmp x9, #4
   b.ne .Ltrace_entered_done

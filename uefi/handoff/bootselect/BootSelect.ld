@@ -6,6 +6,14 @@ SECTIONS {
   .rodata : ALIGN(16) { *(.rodata*) }
   .data : ALIGN(16) { *(.data*) }
   . = ALIGN(16);
+  .bss (NOLOAD) : {
+    __bss_start = .;
+    *(.bss*)
+    *(COMMON)
+    . = ALIGN(16);
+    __bss_end = .;
+  }
+  . = ALIGN(16);
   .stack (NOLOAD) : {
     __stack_start = .;
     . += 8192;
