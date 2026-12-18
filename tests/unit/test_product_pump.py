@@ -88,7 +88,7 @@ class ProductPumpTests(unittest.TestCase):
     def test_build_identity_refuses_wrong_actual_binding_flags_and_output(self):
         if PREPARED==ROOT:self.skipTest(WORKSPACE_ABSENT)
         hooks=prepare.prepare(PREPARED,apply=False)
-        for mutation in ('none','report','link','gui','optimization','output','dsc','sources','navigation_sources'):
+        for mutation in ('none','report','link','gui','gui_optimization','lvgl_optimization','freetype_optimization','output','dsc','sources','navigation_sources'):
             with self.subTest(mutation=mutation),tempfile.TemporaryDirectory(prefix='product-si-id-')as directory:
                 base=Path(directory);build=base/'build';output=base/'output';build.mkdir();output.mkdir()
                 dsc=build/'SunSimpleInit.dsc';dsc.write_text('real product DSC')
@@ -97,13 +97,17 @@ class ProductPumpTests(unittest.TestCase):
                 (build/'source-manifest.json').write_text(__import__('json').dumps(source))
                 report=build/'simpleinit-build-report.txt';report.write_text('MdePkg/Library/PianoProductPumpLib/PianoProductPumpLib.inf')
                 target=build/'Build/SimpleInit/NOOPT_CLANGDWARF/AARCH64';target.mkdir(parents=True)
-                gui=target/'src/gui/SimpleInitGUI/GNUmakefile';gui.parent.mkdir(parents=True);gui.write_text('CC_FLAGS = -O0 -DPIANO_PRODUCT_GUI_PUMP=1 -O2')
+                gui=target/'src/gui/SimpleInitGUI/GNUmakefile';gui.parent.mkdir(parents=True);gui.write_text('CC_FLAGS = -O0 -DPIANO_PRODUCT_GUI_PUMP=1')
+                lvgl=target/'libs/LittleVgl/GNUmakefile';lvgl.parent.mkdir(parents=True);lvgl.write_text('CC_FLAGS = -O0 -O2')
+                freetype=target/'libs/FreeType/GNUmakefile';freetype.parent.mkdir(parents=True);freetype.write_text('CC_FLAGS = -O0 -O2')
                 main=target/'src/main/SimpleInitMain/GNUmakefile';main.parent.mkdir(parents=True);main.write_text('/MdePkg/Library/PianoProductPumpLib/PianoProductPumpLib/OUTPUT/PianoProductPumpLib.lib')
                 (target/'SimpleInitMain.efi').write_bytes(b'actual build output');(output/'SimpleInit.efi').write_bytes(b'actual build output')
                 if mutation=='report':report.write_text('MdePkg/Library/PianoProductPumpLibNull/PianoProductPumpLibNull.inf')
                 if mutation=='link':main.write_text('/MdePkg/Library/PianoProductPumpLibNull/PianoProductPumpLibNull/OUTPUT/PianoProductPumpLibNull.lib')
-                if mutation=='gui':gui.write_text('CC_FLAGS = -O0 -DPIANO_PRODUCT_GUI_PUMP=0 -O2')
-                if mutation=='optimization':gui.write_text('CC_FLAGS = -O0 -DPIANO_PRODUCT_GUI_PUMP=1')
+                if mutation=='gui':gui.write_text('CC_FLAGS = -O0 -DPIANO_PRODUCT_GUI_PUMP=0')
+                if mutation=='gui_optimization':gui.write_text('CC_FLAGS = -O0 -DPIANO_PRODUCT_GUI_PUMP=1 -O2')
+                if mutation=='lvgl_optimization':lvgl.write_text('CC_FLAGS = -O0')
+                if mutation=='freetype_optimization':freetype.write_text('CC_FLAGS = -O0')
                 if mutation=='output':(output/'SimpleInit.efi').write_bytes(b'old output')
                 if mutation=='dsc':dsc.write_text('changed DSC')
                 if mutation=='sources':source['pump_hooks']={};(build/'source-manifest.json').write_text(__import__('json').dumps(source))
