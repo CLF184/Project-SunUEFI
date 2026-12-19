@@ -365,6 +365,34 @@ hook(SI+'libs/lvgl/src/extra/themes/default/lv_theme_default.c',
 #define DARK_COLOR_CARD        lv_color_hex(0x191c1b)
 #define DARK_COLOR_TEXT        lv_color_hex(0xe0e3e1)
 #define DARK_COLOR_GREY        lv_color_hex(0x272b2a)''')
+# Reuse static rendering products without changing geometry, animations or
+# refresh timing. Shadow cache keys include every input to the corner routine.
+hook(SI+'include/lv_conf.h',
+     '#define LV_SHADOW_CACHE_SIZE                0\n#define LV_CIRCLE_CACHE_SIZE                4\n',
+     '#define LV_SHADOW_CACHE_SIZE                256\n#define LV_CIRCLE_CACHE_SIZE                16\n')
+hook(SI+'include/lv_conf.h',
+     '#define LV_USE_SHADOW                       1\n#define LV_SHADOW_CACHE_SIZE                0\n#define LV_USE_BLEND_MODES                  1\n',
+     '#define LV_USE_SHADOW                       1\n#define LV_SHADOW_CACHE_SIZE                256\n#define LV_USE_BLEND_MODES                  1\n')
+hook(SI+'include/lv_conf.h',
+     '#define LV_IMG_CACHE_DEF_SIZE               0\n',
+     '#define LV_IMG_CACHE_DEF_SIZE               64\n')
+hook(SI+'include/lv_conf.h',
+     '#define LV_GRAD_CACHE_DEF_SIZE              0\n',
+     '#define LV_GRAD_CACHE_DEF_SIZE              4096\n')
+hook(SI+'libs/lvgl/src/draw/sw/lv_draw_sw_rect.c',
+     '    static int32_t sh_cache_size = -1;\n    static int32_t sh_cache_r = -1;\n',
+     '    static int32_t sh_cache_size = -1;\n    static int32_t sh_cache_r = -1;\n'
+     '    static int32_t sh_cache_sw = -1;\n    static lv_coord_t sh_cache_w = -1, sh_cache_h = -1;\n')
+hook(SI+'libs/lvgl/src/draw/sw/lv_draw_sw_rect.c',
+     '    if(sh_cache_size == corner_size && sh_cache_r == r_sh) {\n',
+     '    if(sh_cache_size == corner_size && sh_cache_r == r_sh && sh_cache_sw == dsc->shadow_width &&\n'
+     '       sh_cache_w == lv_area_get_width(&core_area) && sh_cache_h == lv_area_get_height(&core_area)) {\n')
+hook(SI+'libs/lvgl/src/draw/sw/lv_draw_sw_rect.c',
+     '            sh_cache_size = corner_size;\n            sh_cache_r = r_sh;\n',
+     '            sh_cache_size = corner_size;\n            sh_cache_r = r_sh;\n'
+     '            sh_cache_sw = dsc->shadow_width;\n'
+     '            sh_cache_w = lv_area_get_width(&core_area);\n'
+     '            sh_cache_h = lv_area_get_height(&core_area);\n')
 # The Android WebUI owns the synchronized BOOT theme; keep the built-in
 # SimpleInit editor hidden so it cannot change only the ESP half.
 hook(SI+'src/gui/interface/settings/theme.c',

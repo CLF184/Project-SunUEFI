@@ -7,6 +7,7 @@
 #include <Library/BaseMemoryLib.h>
 #include <Library/PcdLib.h>
 #include <Library/CacheMaintenanceLib.h>
+#include <Library/ArmLib.h>
 
 #include <Configuration/BootDevices.h>
 
@@ -37,14 +38,57 @@ STATIC VOID
 PublishFrameRect (UINTN X,UINTN Y,UINTN Width,UINTN Height)
 {
   UINTN Offset=Y*mFrameStride+X*mFramePixelBytes,Bytes=Width*mFramePixelBytes;
-  // Only the initialized framebuffer allocation is involved. No invalidate,
-  // whole-cache maintenance, MMU change or device-DMA ownership is performed.
+  // Clean only the touched framebuffer lines, then issue one barrier for the
+  // whole dirty rectangle instead of one DSB per row.
+#if defined(__aarch64__)
+  UINTN Line=ArmDataCacheLineLength();
+  if(Line>1 && !(Line&(Line-1))){
+    for(UINTN Row=0;Row<Height;++Row){
+      UINTN Start=mFrameBase+Offset+Row*mFrameStride,End=Start+Bytes;
+      for(UINTN Address=Start&~(Line-1);Address<End;Address+=Line)
+        ArmCleanDataCacheEntryByMVA(Address);
+    }
+    ArmDataSynchronizationBarrier();
+    return;
+  }
+#endif
   if(X==0 && Bytes==mFrameStride){
     WriteBackDataCacheRange((VOID *)(mFrameBase+Offset),Height*mFrameStride);
   }else for(UINTN Row=0;Row<Height;++Row)
     WriteBackDataCacheRange((VOID *)(mFrameBase+Offset+Row*mFrameStride),Bytes);
-  // The real ArmCacheMaintenanceLib supplies its required final DSB.
 }
+
+#if defined(__aarch64__)
+STATIC VOID
+CopyBltRow64 (UINT8 *Dst,CONST UINT8 *Src,UINTN Bytes)
+{
+  UINTN Blocks=Bytes>>4;
+  while(Blocks>=4){
+    __asm__ volatile(
+      "ldp x9, x10, [%[src]], #16\n"
+      "ldp x11, x12, [%[src]], #16\n"
+      "ldp x13, x14, [%[src]], #16\n"
+      "ldp x15, x16, [%[src]], #16\n"
+      "stp x9, x10, [%[dst]], #16\n"
+      "stp x11, x12, [%[dst]], #16\n"
+      "stp x13, x14, [%[dst]], #16\n"
+      "stp x15, x16, [%[dst]], #16\n"
+      "sub %[blocks], %[blocks], #4\n"
+      : [dst] "+r" (Dst),[src] "+r" (Src),[blocks] "+r" (Blocks)
+      :
+      : "x9","x10","x11","x12","x13","x14","x15","x16","memory");
+  }
+  while(Blocks--){
+    __asm__ volatile(
+      "ldp x9, x10, [%[src]], #16\n"
+      "stp x9, x10, [%[dst]], #16\n"
+      : [dst] "+r" (Dst),[src] "+r" (Src)
+      :
+      : "x9","x10","memory");
+  }
+  if(Bytes&15)CopyMem(Dst,Src,Bytes&15);
+}
+#endif
 
 STATIC EFI_STATUS
 BltFailure (EFI_STATUS Status,EFI_GRAPHICS_OUTPUT_BLT_OPERATION Operation,
@@ -133,6 +177,23 @@ FrameBufferGopBlt (
   Tpl = gBS->RaiseTPL (TPL_NOTIFY);
 
   // Draw to Frame Buffer
+#if defined(__aarch64__)
+  if(BltOperation==EfiBltBufferToVideo &&
+     This->Mode->Info->PixelFormat==PixelBlueGreenRedReserved8BitPerColor &&
+     mFramePixelBytes==4 && (Delta==0 || Delta>=Width*4) &&
+     !(ArmReadSctlr()&2U)){
+    UINTN RowBytes=Width*4,Pitch=Delta?Delta:RowBytes;
+    UINT8 *Dst=(UINT8 *)(mFrameBase+DestinationY*mFrameStride)+DestinationX*4;
+    CONST UINT8 *Src=(CONST UINT8 *)BltBuffer+SourceY*Pitch+SourceX*4;
+    for(UINTN Row=0;Row<Height;++Row){
+      CopyBltRow64(Dst,Src,RowBytes);
+      Dst+=mFrameStride;Src+=Pitch;
+    }
+    PublishFrameRect(DestinationX,DestinationY,Width,Height);
+    gBS->RestoreTPL (Tpl);
+    return EFI_SUCCESS;
+  }
+#endif
   if(BltOperation==EfiBltVideoToVideo){
     // The selected library's downward copy starts at Y+Height, one row past
     // the rectangle. Use its real read/write primitives through one bounded

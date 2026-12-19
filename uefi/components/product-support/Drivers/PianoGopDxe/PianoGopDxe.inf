@@ -25,6 +25,7 @@
   BaseMemoryLib
   PcdLib
   CacheMaintenanceLib
+  ArmLib
 
 [FixedPcd]
   gSiliciumPkgTokenSpaceGuid.PcdFrameBufferWidth

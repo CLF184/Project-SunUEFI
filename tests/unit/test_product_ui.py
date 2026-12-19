@@ -144,6 +144,30 @@ class ProductUiTests(unittest.TestCase):
             for relative,values in expected.items():
                 text=(root/(prepare.SI+relative)).read_text()
                 for value in values:self.assertIn(value,text,relative)
+    def test_simpleinit_render_caches_keep_visual_effects(self):
+        with tempfile.TemporaryDirectory(prefix='piano-theme-cache-') as out:
+            root=self.fixture(out);prepare.prepare(root,apply=True,check_pins=False)
+            conf=(root/(prepare.SI+'include/lv_conf.h')).read_text()
+            self.assertEqual(conf.count('#define LV_SHADOW_CACHE_SIZE                256'),2)
+            for value in ('#define LV_CIRCLE_CACHE_SIZE                16',
+                          '#define LV_IMG_CACHE_DEF_SIZE               64',
+                          '#define LV_GRAD_CACHE_DEF_SIZE              4096'):
+                self.assertIn(value,conf)
+            for value in ('#define LV_COLOR_SCREEN_TRANSP              1',
+                          '#define LV_DISP_DEF_REFR_PERIOD             8',
+                          '#define LV_THEME_DEFAULT_TRANSITION_TIME    80'):
+                self.assertIn(value,conf)
+            rect=(root/(prepare.SI+'libs/lvgl/src/draw/sw/lv_draw_sw_rect.c')).read_text()
+            for value in ('sh_cache_sw == dsc->shadow_width','sh_cache_w == lv_area_get_width(&core_area)',
+                          'sh_cache_h == lv_area_get_height(&core_area)'):
+                self.assertIn(value,rect)
+            bootmenu=(root/(prepare.SI+'src/gui/interface/core/bootmenu.c')).read_text()
+            guiapp=(root/(prepare.SI+'src/gui/interface/core/guiapp.c')).read_text()
+            self.assertIn('\tlv_obj_scroll_to_view(bi->btn,LV_ANIM_ON);',bootmenu)
+            self.assertIn('lv_obj_set_tile_id(ai->data->tabview,ai->page,0,LV_ANIM_ON);',guiapp)
+            config=(ROOT/'config/simpleinit.static.uefi.cfg').read_text()
+            self.assertNotIn('gui.anim',config)
+            self.assertNotIn('gui.text_scroll',config)
     def test_simpleinit_product_config_migration(self):
         with tempfile.TemporaryDirectory(prefix='piano-simpleinit-config-') as out:
             root=Path(out);si=root/'upstream/simple-init'
