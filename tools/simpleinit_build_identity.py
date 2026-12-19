@@ -68,19 +68,21 @@ def inspect(build, output, product):
         return rows[0].split()
     gui_flags=flags(gui);lvgl_flags=flags(lvgl);freetype_flags=flags(freetype)
     main_text=main.read_text()
-    def optimized(rows):
-        last_o0=max((i for i,value in enumerate(rows) if value=='-O0'),default=-1)
-        last_o2=max((i for i,value in enumerate(rows) if value=='-O2'),default=-1)
-        return last_o2>last_o0
+    optimization={'-O0','-O1','-O2','-O3','-Os','-Oz','-Ofast'}
+    def optimization_level(rows):
+        level=None
+        for value in rows:
+            if value in optimization:level=value
+        return level
     real='MdePkg/Library/PianoProductPumpLib/PianoProductPumpLib.inf'
     null='MdePkg/Library/PianoProductPumpLibNull/PianoProductPumpLibNull.inf'
     link_real='/MdePkg/Library/PianoProductPumpLib/PianoProductPumpLib/OUTPUT/PianoProductPumpLib.lib'
     link_null='/MdePkg/Library/PianoProductPumpLibNull/PianoProductPumpLibNull/OUTPUT/PianoProductPumpLibNull.lib'
     if product:
-        if real not in report_text or null in report_text or link_real not in main_text or link_null in main_text or '-DPIANO_PRODUCT_GUI_PUMP=1' not in gui_flags or '-O2' in gui_flags or not optimized(lvgl_flags) or not optimized(freetype_flags):
-            raise ValueError('actual product build did not bind real pump library, keep core at O0 and optimize rendering')
+        if real not in report_text or null in report_text or link_real not in main_text or link_null in main_text or '-DPIANO_PRODUCT_GUI_PUMP=1' not in gui_flags or any(optimization_level(rows)!='-O0' for rows in (gui_flags,lvgl_flags,freetype_flags)):
+            raise ValueError('actual product build did not bind real pump library or keep SimpleInit at O0')
     else:
-        if null not in report_text or real in report_text or link_null not in main_text or link_real in main_text or '-DPIANO_PRODUCT_GUI_PUMP=1' in gui_flags or '-O2' in gui_flags or '-O2' in lvgl_flags or '-O2' in freetype_flags:
+        if null not in report_text or real in report_text or link_null not in main_text or link_real in main_text or '-DPIANO_PRODUCT_GUI_PUMP=1' in gui_flags or any(optimization_level(rows)!='-O0' for rows in (gui_flags,lvgl_flags,freetype_flags)):
             raise ValueError('actual diagnostic build did not bind Null/disabled GUI pump')
     built=base/'SimpleInitMain.efi';exported=output/'SimpleInit.efi'
     if sha(built)!=sha(exported):raise ValueError('exported application differs from actual build output')

@@ -175,26 +175,6 @@ def prepare_defaults(root, si):
     return config_c
 
 
-def optimize_rendering(si):
-    """Optimize only mature rendering libraries; the UEFI core stays at O0."""
-    from prepare_product_pump import transform
-    modules = (
-        (si / 'libs/FreeType.inf',
-         '  GCC:*_*_*_CC_FLAGS = -include src/config-uefi.h -Wno-dangling-pointer\n'),
-        (si / 'libs/LittleVgl.inf',
-         '  GCC:*_*_*_CC_FLAGS = -include src/config-uefi.h\n'),
-    )
-    paths = []
-    for path, anchor in modules:
-        text = path.read_text()
-        text = transform(
-            text, anchor,
-            anchor + '  GCC:*_CLANGDWARF_AARCH64_CC_FLAGS = -O2\n', str(path))
-        path.write_text(text)
-        paths.append(path)
-    return tuple(paths)
-
-
 def display_default(config, key):
     values = re.findall(r'^' + re.escape(key) + r'\s*=\s*([0-9]+)\s*$', config, re.MULTILINE)
     if len(values) != 1:
@@ -220,13 +200,9 @@ def main():
     from prepare_product_pump import prepare
     prepare(root, apply=True)
     ui_hooks=None
-    optimized=()
     if args.product_gui_pump:
         from prepare_product_ui import prepare as prepare_ui
         ui_hooks=prepare_ui(root,apply=True)
-        # Compiling SimpleInitCompatible at O2 turns free(NULL)'s header
-        # arithmetic into an invalid access in UEFI; optimize renderers only.
-        optimized=optimize_rendering(si)
     commit = subprocess.check_output(['git', '-C', str(si), 'rev-parse', 'HEAD'], text=True).strip()
     if commit != '3d66a6e78d519dd050fbebde4db6c5ac933f9aa4':
         raise SystemExit('Unexpected simple-init source commit')
@@ -434,7 +410,7 @@ def main():
                     exit_c,main_inf,si/'src/main/PianoSnapshot.c',keyboard,menu,touch,
                     si/'src/filesystem/volume/uefi.c',si/'src/filesystem/layer/uefi.c',si/'src/confd/file.c',
                     touch.parent/'PianoTouchInput.h',si/'src/gui/drivers/uefi_pointer.c',gui_inf,drivers,compat_inf,
-                   si/'libs/compatible/PianoQuadFloatCompat.c',arm,linux_inf,inc) + optimized
+                   si/'libs/compatible/PianoQuadFloatCompat.c',arm,linux_inf,inc)
     if args.product_gui_pump:
         from simpleinit_build_identity import PRODUCT_NAVIGATION_SOURCES
         owned_paths += tuple(root/relative for relative in PRODUCT_NAVIGATION_SOURCES)
