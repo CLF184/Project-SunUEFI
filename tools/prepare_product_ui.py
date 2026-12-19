@@ -393,6 +393,168 @@ hook(SI+'libs/lvgl/src/draw/sw/lv_draw_sw_rect.c',
      '            sh_cache_sw = dsc->shadow_width;\n'
      '            sh_cache_w = lv_area_get_width(&core_area);\n'
      '            sh_cache_h = lv_area_get_height(&core_area);\n')
+# Exact AArch64 software-rendering kernels for the product's O0 LVGL build.
+# They preserve LVGL's per-pixel formulas while keeping pointers and counters
+# in registers instead of O0 stack slots.
+FAST_OPS_INCLUDE = '#include "../../../../include/piano_fast_ops.h"\n'
+hook(SI+'libs/lvgl/src/misc/lv_color.h', '#include <stdint.h>\n',
+     '#include <stdint.h>\n' + FAST_OPS_INCLUDE)
+hook(SI+'libs/lvgl/src/misc/lv_mem.c', '#include "lv_mem.h"\n',
+     '#include "lv_mem.h"\n' + FAST_OPS_INCLUDE)
+hook(SI+'libs/lvgl/src/misc/lv_color.c',
+     '''LV_ATTRIBUTE_FAST_MEM void lv_color_fill(lv_color_t * buf, lv_color_t color, uint32_t px_num)
+{
+''',
+     '''LV_ATTRIBUTE_FAST_MEM void lv_color_fill(lv_color_t * buf, lv_color_t color, uint32_t px_num)
+{
+#if defined(__aarch64__) && LV_COLOR_DEPTH == 32
+    piano_fast_fill32(buf, color.full, px_num);
+    return;
+#endif
+''')
+hook(SI+'libs/lvgl/src/misc/lv_color.h',
+     '''LV_ATTRIBUTE_FAST_MEM static inline lv_color_t lv_color_mix(lv_color_t c1, lv_color_t c2, uint8_t mix)
+{
+    lv_color_t ret;
+''',
+     '''LV_ATTRIBUTE_FAST_MEM static inline lv_color_t lv_color_mix(lv_color_t c1, lv_color_t c2, uint8_t mix)
+{
+#if defined(__aarch64__) && LV_COLOR_DEPTH == 32 && LV_COLOR_MIX_ROUND_OFS == 0
+    lv_color_t fast;
+    fast.full = piano_fast_mix32(c1.full, c2.full, mix);
+    return fast;
+#endif
+    lv_color_t ret;
+''')
+hook(SI+'libs/lvgl/src/misc/lv_mem.c',
+     '''LV_ATTRIBUTE_FAST_MEM void * lv_memcpy(void * dst, const void * src, size_t len)
+{
+''',
+     '''LV_ATTRIBUTE_FAST_MEM void * lv_memcpy(void * dst, const void * src, size_t len)
+{
+#if defined(__aarch64__)
+    piano_fast_memcpy(dst, src, len);
+    return dst;
+#endif
+''')
+hook(SI+'libs/lvgl/src/misc/lv_mem.c',
+     '''LV_ATTRIBUTE_FAST_MEM void lv_memset(void * dst, uint8_t v, size_t len)
+{
+''',
+     '''LV_ATTRIBUTE_FAST_MEM void lv_memset(void * dst, uint8_t v, size_t len)
+{
+#if defined(__aarch64__)
+    piano_fast_memset(dst, v, len);
+    return;
+#endif
+''')
+hook(SI+'libs/lvgl/src/misc/lv_mem.c',
+     '''LV_ATTRIBUTE_FAST_MEM void lv_memset_00(void * dst, size_t len)
+{
+''',
+     '''LV_ATTRIBUTE_FAST_MEM void lv_memset_00(void * dst, size_t len)
+{
+#if defined(__aarch64__)
+    piano_fast_memset(dst, 0, len);
+    return;
+#endif
+''')
+hook(SI+'libs/lvgl/src/misc/lv_mem.c',
+     '''LV_ATTRIBUTE_FAST_MEM void lv_memset_ff(void * dst, size_t len)
+{
+''',
+     '''LV_ATTRIBUTE_FAST_MEM void lv_memset_ff(void * dst, size_t len)
+{
+#if defined(__aarch64__)
+    piano_fast_memset(dst, 0xff, len);
+    return;
+#endif
+''')
+FILL_NORMAL_SIGNATURE = '''LV_ATTRIBUTE_FAST_MEM static void fill_normal(lv_color_t * dest_buf, const lv_area_t * dest_area,
+                                              lv_coord_t dest_stride, lv_color_t color, lv_opa_t opa, const lv_opa_t * mask, lv_coord_t mask_stride)
+{
+'''
+hook(SI+'libs/lvgl/src/draw/sw/lv_draw_sw_blend.c', FILL_NORMAL_SIGNATURE,
+     FILL_NORMAL_SIGNATURE + '''#if defined(__aarch64__) && LV_COLOR_DEPTH == 32 && LV_COLOR_MIX_ROUND_OFS == 0
+    int32_t piano_w = lv_area_get_width(dest_area);
+    int32_t piano_h = lv_area_get_height(dest_area);
+    int32_t piano_y;
+    if(mask == NULL) {
+        if(opa >= LV_OPA_MAX) {
+            for(piano_y = 0; piano_y < piano_h; piano_y++) {
+                lv_color_fill(dest_buf, color, (uint32_t)piano_w);
+                dest_buf += dest_stride;
+            }
+        }
+        else {
+            for(piano_y = 0; piano_y < piano_h; piano_y++) {
+                piano_fast_fill_alpha_row((piano_fast_u32 *)dest_buf, color.full, (piano_fast_u32)piano_w, opa);
+                dest_buf += dest_stride;
+            }
+        }
+    }
+    else if(opa >= LV_OPA_MAX) {
+        for(piano_y = 0; piano_y < piano_h; piano_y++) {
+            piano_fast_fill_mask_row((piano_fast_u32 *)dest_buf, color.full, mask, (piano_fast_u32)piano_w, 0);
+            dest_buf += dest_stride;
+            mask += mask_stride;
+        }
+    }
+    else {
+        for(piano_y = 0; piano_y < piano_h; piano_y++) {
+            piano_fast_fill_mask_row((piano_fast_u32 *)dest_buf, color.full, mask, (piano_fast_u32)piano_w, opa);
+            dest_buf += dest_stride;
+            mask += mask_stride;
+        }
+    }
+    return;
+#endif
+''')
+MAP_NORMAL_SIGNATURE = '''LV_ATTRIBUTE_FAST_MEM static void map_normal(lv_color_t * dest_buf, const lv_area_t * dest_area, lv_coord_t dest_stride,
+                                             const lv_color_t * src_buf, lv_coord_t src_stride, lv_opa_t opa, const lv_opa_t * mask, lv_coord_t mask_stride)
+
+{
+'''
+hook(SI+'libs/lvgl/src/draw/sw/lv_draw_sw_blend.c', MAP_NORMAL_SIGNATURE,
+     MAP_NORMAL_SIGNATURE + '''#if defined(__aarch64__) && LV_COLOR_DEPTH == 32 && LV_COLOR_MIX_ROUND_OFS == 0
+    int32_t piano_w = lv_area_get_width(dest_area);
+    int32_t piano_h = lv_area_get_height(dest_area);
+    int32_t piano_y;
+    if(mask == NULL) {
+        if(opa >= LV_OPA_MAX) {
+            for(piano_y = 0; piano_y < piano_h; piano_y++) {
+                lv_memcpy(dest_buf, src_buf, (size_t)piano_w * sizeof(lv_color_t));
+                dest_buf += dest_stride;
+                src_buf += src_stride;
+            }
+        }
+        else {
+            for(piano_y = 0; piano_y < piano_h; piano_y++) {
+                piano_fast_map_alpha_row((piano_fast_u32 *)dest_buf, (const piano_fast_u32 *)src_buf, (piano_fast_u32)piano_w, opa);
+                dest_buf += dest_stride;
+                src_buf += src_stride;
+            }
+        }
+    }
+    else if(opa > LV_OPA_MAX) {
+        for(piano_y = 0; piano_y < piano_h; piano_y++) {
+            piano_fast_map_mask_row((piano_fast_u32 *)dest_buf, (const piano_fast_u32 *)src_buf, mask, (piano_fast_u32)piano_w, 0);
+            dest_buf += dest_stride;
+            src_buf += src_stride;
+            mask += mask_stride;
+        }
+    }
+    else {
+        for(piano_y = 0; piano_y < piano_h; piano_y++) {
+            piano_fast_map_mask_row((piano_fast_u32 *)dest_buf, (const piano_fast_u32 *)src_buf, mask, (piano_fast_u32)piano_w, opa);
+            dest_buf += dest_stride;
+            src_buf += src_stride;
+            mask += mask_stride;
+        }
+    }
+    return;
+#endif
+''')
 # The Android WebUI owns the synchronized BOOT theme; keep the built-in
 # SimpleInit editor hidden so it cannot change only the ESP half.
 hook(SI+'src/gui/interface/settings/theme.c',
@@ -761,6 +923,7 @@ def prepare(root=ROOT, apply=False, check_pins=True):
     outputs[bootdef]=boot_text.encode()
     for name in ('piano_bootmenu.c','piano_bootmenu.h'):
         outputs[root/(SI+'src/gui/interface/core/'+name)]=(root/'uefi/components/simple-init'/name).read_bytes()
+    outputs[root/(SI+'include/piano_fast_ops.h')]=(root/'uefi/components/simple-init/piano_fast_ops.h').read_bytes()
     if not apply:
         for path,value in outputs.items():
             if path.read_bytes()!=value:

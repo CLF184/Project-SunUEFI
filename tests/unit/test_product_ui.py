@@ -107,7 +107,8 @@ class ProductUiTests(unittest.TestCase):
             self.assertEqual(first,prepare.prepare(root,apply=True,check_pins=False))
             self.assertEqual(first,prepare.prepare(root,apply=False,check_pins=False))
             self.assertEqual(set(first['files']),{relative for relative,_,_ in prepare.HOOKS}|{
-                prepare.SI+'src/boot/bootdef.c',prepare.SI+'src/gui/interface/core/piano_bootmenu.c',prepare.SI+'src/gui/interface/core/piano_bootmenu.h'})
+                prepare.SI+'src/boot/bootdef.c',prepare.SI+'src/gui/interface/core/piano_bootmenu.c',
+                prepare.SI+'src/gui/interface/core/piano_bootmenu.h',prepare.SI+'include/piano_fast_ops.h'})
             self.assertEqual(first['default_binding'],'PianoProductPumpLibNull')
     def test_modified_or_duplicate_patch_refused_before_mutations(self):
         for mutation in('modified','duplicate'):
@@ -168,6 +169,28 @@ class ProductUiTests(unittest.TestCase):
             config=(ROOT/'config/simpleinit.static.uefi.cfg').read_text()
             self.assertNotIn('gui.anim',config)
             self.assertNotIn('gui.text_scroll',config)
+    def test_simpleinit_aarch64_fast_kernels_keep_o0_and_exact_results(self):
+        with tempfile.TemporaryDirectory(prefix='piano-fast-ops-') as out:
+            root=self.fixture(out);prepare.prepare(root,apply=True,check_pins=False)
+            header=(root/(prepare.SI+'include/piano_fast_ops.h')).read_bytes()
+            self.assertEqual(header,(ROOT/'uefi/components/simple-init/piano_fast_ops.h').read_bytes())
+            color=(root/(prepare.SI+'libs/lvgl/src/misc/lv_color.c')).read_text()
+            color_h=(root/(prepare.SI+'libs/lvgl/src/misc/lv_color.h')).read_text()
+            memory=(root/(prepare.SI+'libs/lvgl/src/misc/lv_mem.c')).read_text()
+            blend=(root/(prepare.SI+'libs/lvgl/src/draw/sw/lv_draw_sw_blend.c')).read_text()
+            for text,value in ((color,'piano_fast_fill32(buf, color.full, px_num);'),
+                               (color_h,'piano_fast_mix32(c1.full, c2.full, mix);'),
+                               (memory,'piano_fast_memcpy(dst, src, len);'),
+                               (memory,'piano_fast_memset(dst, v, len);'),
+                               (blend,'piano_fast_fill_alpha_row'),
+                               (blend,'piano_fast_fill_mask_row'),
+                               (blend,'piano_fast_map_alpha_row'),
+                               (blend,'piano_fast_map_mask_row')):
+                self.assertIn(value,text)
+            self.assertEqual(header.count(b'#if defined(__aarch64__)'),1)
+            self.assertIn(b'0x8081',header)
+            source=(ROOT/'tools/prepare_simpleinit.py').read_text()
+            self.assertNotIn('-O2',source)
     def test_simpleinit_product_config_migration(self):
         with tempfile.TemporaryDirectory(prefix='piano-simpleinit-config-') as out:
             root=Path(out);si=root/'upstream/simple-init'
