@@ -16,7 +16,11 @@ APK 路径读取 `assets/asset-manifest.txt` 和 `assets/builtin/kernel.zst`，�
 4. 把载荷追加到 `AuxOsBootTemplate.efi` 的可加载 PE 节，更新节表和 `SizeOfImage`；
 5. 输出单个 `AuxOsBoot.efi`。
 
-生成 EFI 时，legacy boot 镜像路径从 cmdline 中移除原有的自动重启设置及其原因，写入 `panic=0 reboot_timeout=0`。APK 路径不修改内核；由于 APK 的原生 kexec loader 在运行时读取当前 Android 的 `/sys/firmware/fdt`，设备端安装脚本也在安装 APK 时复制该实时设备树，校验 FDT magic、`totalsize` 与文件大小后写入 ESP 根目录 `\dtb.dtb`。这与 AuxOS UEFI loader 在无 LoadOptions 时的固定回退路径一致，模块本身不携带静态 DTB。脚本同时把 APK 当前默认 cmdline（`loglevel=6 panic=30 qcom_scm.download_mode=mini usb_gadget_functions=adb display_no_firmware_fb`）写入 ESP 根目录 `\cmdline.txt`；AuxOS 的内嵌 initramfs 不依赖外部 initrd。旧 `img` 路径仍使用镜像内嵌的 DTB 和 cmdline。输入的 APK 或旧 boot 镜像更新后，需要重新导入或在 PC 上重新转换。
+生成 EFI 时，legacy boot 镜像路径从 cmdline 中移除原有的自动重启设置及其原因，写入 `panic=0 reboot_timeout=0`。APK 路径不修改内核；由于 APK 的原生 kexec loader 在运行时读取当前 Android 的 `/sys/firmware/fdt`，设备端安装脚本也在安装 APK 时复制该实时设备树，校验 FDT magic、`totalsize` 与文件大小后写入 ESP 根目录 `\dtb.dtb`。这与 AuxOS UEFI loader 在无 LoadOptions 时的固定回退路径一致，模块本身不携带静态 DTB。实时设备树会先禁用 `/chosen` 中 Android 上一轮遗留的 `linux,initrd-start/end`、`bootargs`、随机种子等属性名，避免 AuxOS 内嵌 initramfs 被陈旧的 Android initrd 指针覆盖。
+
+脚本同时把 APK 当前默认 cmdline（`loglevel=6 panic=30 qcom_scm.download_mode=mini usb_gadget_functions=adb display_no_firmware_fb`）写入 ESP 根目录 `\cmdline.txt`，并从当前 Android 补齐 APK 原生 loader 同样保留的 `androidboot.slot_suffix`、`androidboot.serialno` 和 `msm_drm.dsi_display0`。AuxOS 的内嵌 initramfs 不依赖外部 initrd。旧 `img` 路径仍使用镜像内嵌的 DTB 和 cmdline。输入的 APK 或旧 boot 镜像更新后，需要重新导入或在 PC 上重新转换。
+
+已知限制：实时 FDT 的 `/hypervisor/qcom,resource-manager-rpc` 节点携带的是安装时那一次 Android 启动的 Gunyah capability，重启到 SunUEFI 后不会自动更新。直接启动 AuxOS 时可能出现 `gunyah-vm: RPC ... result=22`。正确做法是在 SunUEFI 当前启动中应用 cold-boot Gunyah 资源，或在无当前资源时明确禁用 resource-manager；当前安装时 DTB 方案不伪造这些每启动变化的值。
 
 PC 端需要先用 `./build.sh uefi` 生成模板：
 

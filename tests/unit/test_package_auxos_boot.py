@@ -13,6 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
+from analyze_capture import parse_fdt
 from build_auxos_efi import append_payload
 from package_auxos_boot import AUX_HEADER, MAX_DTB, MAX_RAMDISK, PAGE, compact
 
@@ -101,6 +102,32 @@ def apk_kernel():
     struct.pack_into("<H", kernel, 0x58, 0x20B)
     struct.pack_into("<H", kernel, 0x58 + 68, 10)
     return bytes(kernel)
+
+
+def minimal_fdt():
+    strings = b"linux,initrd-start\0linux,initrd-end\0bootargs\0model\0"
+    names = {
+        "linux,initrd-start": strings.index(b"linux,initrd-start"),
+        "linux,initrd-end": strings.index(b"linux,initrd-end"),
+        "bootargs": strings.index(b"bootargs"),
+        "model": strings.index(b"model"),
+    }
+    def prop(name, value):
+        return struct.pack(">III", 3, len(value), names[name]) + value + bytes((-len(value)) % 4)
+    tree = bytearray()
+    tree += struct.pack(">I", 1) + b"/\0\0\0"
+    tree += prop("model", b"piano\0")
+    tree += struct.pack(">I", 1) + b"chosen\0\0"
+    tree += prop("linux,initrd-start", struct.pack(">Q", 0x100000))
+    tree += prop("linux,initrd-end", struct.pack(">Q", 0x200000))
+    tree += prop("bootargs", b"androidboot.slot_suffix=_b\0")
+    tree += struct.pack(">I", 2) + struct.pack(">I", 2) + struct.pack(">I", 9)
+    struct_offset = 56
+    strings_offset = struct_offset + len(tree)
+    total = strings_offset + len(strings)
+    header = struct.pack(">10I", 0xD00DFEED, total, struct_offset, strings_offset, 40,
+                         17, 16, 0, len(strings), len(tree))
+    return header + bytes(16) + bytes(tree) + strings
 
 
 class AuxiliaryOsPackagingTests(unittest.TestCase):
@@ -210,6 +237,46 @@ class AuxiliaryOsPackagingTests(unittest.TestCase):
             b"usb_gadget_functions=adb display_no_firmware_fb'", script)
         self.assertIn(b'cp "$dtb" "$mnt/dtb.dtb"', script)
         self.assertIn(b'cp "$tmp/cmdline.txt" "$mnt/cmdline.txt"', script)
+        self.assertIn(b'piano_auxos_clean_runtime_fdt "$dtb"', script)
+        self.assertIn(b'piano_auxos_runtime_cmdline "$auxos_cmdline"', script)
+
+    def test_runtime_fdt_cleanup_drops_stale_chosen_properties(self):
+        with tempfile.TemporaryDirectory(prefix="auxos-fdt-") as temporary:
+            root = Path(temporary)
+            common = root / "common.sh"
+            common.write_bytes((ROOT / "android/module/common.sh").read_bytes().replace(b"\r\n", b"\n"))
+            dtb = root / "live.dtb"
+            dtb.write_bytes(minimal_fdt())
+            result = subprocess.run(
+                ["sh", "-c", '. "$1"; piano_auxos_clean_runtime_fdt "$2" "$3"',
+                 "fixture", str(common), str(dtb), str(root / "strings.bin")],
+                capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+            chosen = parse_fdt(dtb.read_bytes())["/chosen"]
+            for stale in ("linux,initrd-start", "linux,initrd-end", "bootargs"):
+                self.assertNotIn(stale, chosen)
+            self.assertIn(b"piano", parse_fdt(dtb.read_bytes())["/"]["model"])
+
+    def test_runtime_cmdline_adds_android_identity_and_panel(self):
+        with tempfile.TemporaryDirectory(prefix="auxos-cmdline-") as temporary:
+            root = Path(temporary)
+            common = root / "common.sh"
+            common.write_bytes((ROOT / "android/module/common.sh").read_bytes().replace(b"\r\n", b"\n"))
+            proc = root / "cmdline"
+            proc.write_text(
+                "foo=1 androidboot.slot_suffix=_b androidboot.serialno=194ed9db "
+                "msm_drm.dsi_display0=qcom,mdss_dsi_p81_42_02_0a_dualdsi_dsc_vid: bar=2\n",
+                encoding="utf-8")
+            result = subprocess.run(
+                ["sh", "-c", '. "$1"; piano_auxos_runtime_cmdline "$2" "$3" "$4" "$5"',
+                 "fixture", str(common), "loglevel=6 panic=30", "", "", str(proc)],
+                text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                result.stdout.strip(),
+                "loglevel=6 panic=30 androidboot.slot_suffix=_b "
+                "androidboot.serialno=194ed9db "
+                "msm_drm.dsi_display0=qcom,mdss_dsi_p81_42_02_0a_dualdsi_dsc_vid:")
 
 
 if __name__ == "__main__":

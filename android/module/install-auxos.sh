@@ -87,6 +87,14 @@ if [ "$direct_efi" = true ]; then
      [ "$dtb_bytes" -ne "$dtb_total" ]; then
     echo '当前设备树大小或头部无效，AuxOS 安装已取消。' >&2; exit 1
   fi
+  piano_auxos_clean_runtime_fdt "$dtb" "$tmp/dtb.strings" || {
+    echo '清理当前设备树中的 Android 遗留启动字段失败。' >&2; exit 1;
+  }
+  slot_suffix=$(getprop ro.boot.slot_suffix 2>/dev/null || true)
+  serialno=$(getprop ro.boot.serialno 2>/dev/null || true)
+  [ -n "$serialno" ] || serialno=$(getprop ro.serialno 2>/dev/null || true)
+  auxos_cmdline=$(piano_auxos_runtime_cmdline "$auxos_cmdline" "$slot_suffix" \
+    "$serialno" /proc/cmdline) || { echo '生成 AuxOS 启动参数失败。' >&2; exit 1; }
   printf '%s\n' "$auxos_cmdline" > "$tmp/cmdline.txt" || {
     echo '生成 AuxOS cmdline 失败。' >&2; exit 1;
   }

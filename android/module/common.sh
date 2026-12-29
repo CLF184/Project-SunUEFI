@@ -273,6 +273,65 @@ piano_theme_write_file() (
   [ "$(piano_theme_file_mode "$file")" = "$mode" ]
 )
 
+piano_fdt_u32() {
+  piano_fdt_bytes=$(od -An -v -tx1 -j "$2" -N4 "$1" 2>/dev/null | tr -d '[:space:]') || return 1
+  [ "${#piano_fdt_bytes}" -eq 8 ] || return 1
+  printf '%s\n' "$((0x$piano_fdt_bytes))"
+}
+
+piano_auxos_clean_runtime_fdt() {
+  piano_fdt=$(realpath "$1" 2>/dev/null) || return 1
+  piano_strings=$2
+  [ -f "$piano_fdt" ] && [ ! -L "$piano_fdt" ] && [ -n "$piano_strings" ] || return 2
+  piano_total=$(piano_fdt_u32 "$piano_fdt" 4) || return 1
+  piano_size=$(stat -c %s "$piano_fdt") || return 1
+  piano_strings_off=$(piano_fdt_u32 "$piano_fdt" 12) || return 1
+  piano_strings_len=$(piano_fdt_u32 "$piano_fdt" 32) || return 1
+  [ "$piano_size" -eq "$piano_total" ] && [ "$piano_strings_off" -ge 40 ] &&
+    [ "$piano_strings_len" -gt 0 ] && [ "$piano_strings_off" -le "$piano_total" ] &&
+    [ "$piano_strings_len" -le "$((piano_total - piano_strings_off))" ] || return 1
+  dd if="$piano_fdt" of="$piano_strings" bs=1 skip="$piano_strings_off" \
+    count="$piano_strings_len" 2>/dev/null || return 1
+  for piano_prop in linux,initrd-start linux,initrd-end kaslr-seed rng-seed \
+    linux,elfcorehdr linux,usable-memory-range linux,ima-kexec-buffer \
+    linux,kexec-dm-crypt-keys bootargs; do
+    piano_offsets=$(grep -a -o -b -- "$piano_prop" "$piano_strings" 2>/dev/null |
+      sed -n 's/^\([0-9][0-9]*\):.*/\1/p')
+    for piano_rel in $piano_offsets; do
+      case "$piano_rel" in ''|*[!0-9]*) return 1 ;; esac
+      printf x | dd of="$piano_fdt" bs=1 seek="$((piano_strings_off + piano_rel))" \
+        count=1 conv=notrunc 2>/dev/null || return 1
+    done
+  done
+  return 0
+}
+
+piano_auxos_runtime_cmdline() {
+  piano_cmd=$1
+  piano_slot=$2
+  piano_serial=$3
+  piano_proc_cmdline=${4:-/proc/cmdline}
+  piano_tokens=
+  [ -r "$piano_proc_cmdline" ] && piano_tokens=$(tr ' ' '\n' < "$piano_proc_cmdline" 2>/dev/null || true)
+  if [ -z "$piano_slot" ]; then
+    piano_slot=$(printf '%s\n' "$piano_tokens" |
+      sed -n 's/^androidboot\.slot_suffix=//p' | head -n 1)
+  fi
+  if [ -z "$piano_serial" ]; then
+    piano_serial=$(printf '%s\n' "$piano_tokens" |
+      sed -n 's/^androidboot\.serialno=//p' | head -n 1)
+  fi
+  piano_display=$(printf '%s\n' "$piano_tokens" |
+    sed -n 's/^msm_drm\.dsi_display0=//p' | head -n 1)
+  case "$piano_slot" in ''|_[a-z]) ;; *) piano_slot= ;; esac
+  case "$piano_serial" in ''|*[!A-Za-z0-9._:-]*) piano_serial= ;; esac
+  case "$piano_display" in ''|*[!A-Za-z0-9._:,-]*) piano_display= ;; esac
+  if [ -n "$piano_slot" ]; then piano_cmd="$piano_cmd androidboot.slot_suffix=$piano_slot"; fi
+  if [ -n "$piano_serial" ]; then piano_cmd="$piano_cmd androidboot.serialno=$piano_serial"; fi
+  if [ -n "$piano_display" ]; then piano_cmd="$piano_cmd msm_drm.dsi_display0=$piano_display"; fi
+  printf '%s\n' "$piano_cmd"
+}
+
 piano_check_payload() {
   [ "$PIANO_POLICY_SCHEMA" = 1 ] && [ "$PIANO_INTERFACE_VERSION" = 1 ] &&
   [ "$PIANO_DEVICE_PASSTHROUGH_VERIFIED" = true ] &&
