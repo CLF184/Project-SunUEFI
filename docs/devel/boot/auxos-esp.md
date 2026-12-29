@@ -16,7 +16,7 @@ APK 路径读取 `assets/asset-manifest.txt` 和 `assets/builtin/kernel.zst`，�
 4. 把载荷追加到 `AuxOsBootTemplate.efi` 的可加载 PE 节，更新节表和 `SizeOfImage`；
 5. 输出单个 `AuxOsBoot.efi`。
 
-生成 EFI 时，legacy boot 镜像路径从 cmdline 中移除原有的自动重启设置及其原因，写入 `panic=0 reboot_timeout=0`。APK 路径不修改内核；如果 ESP 上没有 LoadOptions，AuxOS 的 EFI loader 仍按自身规则读取根目录的 `cmdline.txt` 或使用默认值。输入的 APK 或旧 boot 镜像更新后，需要重新导入或在 PC 上重新转换。
+生成 EFI 时，legacy boot 镜像路径从 cmdline 中移除原有的自动重启设置及其原因，写入 `panic=0 reboot_timeout=0`。APK 路径不修改内核；由于 APK 的原生 kexec loader 在运行时读取当前 Android 的 `/sys/firmware/fdt`，设备端安装脚本也在安装 APK 时复制该实时设备树，校验 FDT magic、`totalsize` 与文件大小后写入 ESP 根目录 `\dtb.dtb`。这与 AuxOS UEFI loader 在无 LoadOptions 时的固定回退路径一致，模块本身不携带静态 DTB。脚本同时把 APK 当前默认 cmdline（`loglevel=6 panic=30 qcom_scm.download_mode=mini usb_gadget_functions=adb display_no_firmware_fb`）写入 ESP 根目录 `\cmdline.txt`；AuxOS 的内嵌 initramfs 不依赖外部 initrd。旧 `img` 路径仍使用镜像内嵌的 DTB 和 cmdline。输入的 APK 或旧 boot 镜像更新后，需要重新导入或在 PC 上重新转换。
 
 PC 端需要先用 `./build.sh uefi` 生成模板：
 
@@ -30,7 +30,7 @@ python3 tools/build_auxos_efi.py AuxOS-release.apk \
 ## 启动
 
 1. 固件在 UFS 发布后找到产品 ESP，`LoadImage` 加载 `AuxOsBoot.efi` 并 `StartImage`；
-2. APK 路径中，`AuxOsBoot.efi` 就是 AuxOS 内核的 PE32+ EFI 入口；内核自己的 UEFI loader 读取 FDT、查找 EFI framebuffer、加载 FDT 指定的外部 initramfs（如有），并把 UEFI 内存图完整性信息写入 `/chosen`；
+2. APK 路径中，`AuxOsBoot.efi` 就是 AuxOS 内核的 PE32+ EFI 入口；内核自己的 UEFI loader 从 ESP 根目录 `\dtb.dtb` 读取安装时保存的实时设备树，从 `\cmdline.txt` 读取命令行，查找 EFI framebuffer、加载 FDT 指定的外部 initramfs（如有），并把 UEFI 内存图完整性信息写入 `/chosen`；
 3. 内核调用 ExitBootServices 时，DxeCore 的 product exit hook 校验当前镜像正是已加载的 `AuxOsBoot.efi`，由 owner ledger 关闭 UFS、USB、输入和显示；
 4. 旧 `img` 路径中，外层 `AuxOsBoot.efi` 扫描 `SUNUEFI-AUXv1` 头，校验并复制内核、initrd、DTB，修订 `/memory/reg`、选择面板和 Gunyah，设置 bootargs，再用同样的 owner ledger 退出并跳入内核；
 5. 退出后进入 AuxOS。

@@ -59,12 +59,50 @@ out="$tmp/AuxOsBoot.efi"
 result=$("$tool" generate "$image" "$template" "$out") || {
   echo 'AuxOS EFI 生成失败，请确认文件是 AuxOS APK 或 Android boot v0 镜像。' >&2; exit 1;
 }
+direct_efi=false
+case "$result" in
+  *'"direct_efi":true'*|*'"direct_efi": true'*) direct_efi=true ;;
+esac
+dtb=
+auxos_cmdline='loglevel=6 panic=30 qcom_scm.download_mode=mini usb_gadget_functions=adb display_no_firmware_fb'
+if [ "$direct_efi" = true ]; then
+  # The APK's native loader copies the running Android FDT from
+  # /sys/firmware/fdt. AuxOS's UEFI loader instead falls back to \dtb.dtb and
+  # \cmdline.txt beside AuxOsBoot.efi, so materialize the same device state
+  # while installing the APK on the tablet.
+  live_dtb=/sys/firmware/fdt
+  [ -r "$live_dtb" ] || {
+    echo '无法读取当前设备的实时设备树 /sys/firmware/fdt，AuxOS 安装已取消。' >&2; exit 1;
+  }
+  dtb="$tmp/dtb.dtb"
+  cp "$live_dtb" "$dtb" || { echo '复制当前设备树失败。' >&2; exit 1; }
+  dtb_bytes=$(stat -c %s "$dtb") || exit 1
+  header=$(od -An -v -tx1 -N8 "$dtb" | tr -d '[:space:]') || header=
+  case "$header" in
+    d00dfeed????????) ;;
+    *) echo '当前设备树不是有效的 FDT，AuxOS 安装已取消。' >&2; exit 1 ;;
+  esac
+  dtb_total=$((0x${header#????????}))
+  if [ "$dtb_total" -lt 40 ] || [ "$dtb_total" -gt 2097152 ] ||
+     [ "$dtb_bytes" -ne "$dtb_total" ]; then
+    echo '当前设备树大小或头部无效，AuxOS 安装已取消。' >&2; exit 1
+  fi
+  printf '%s\n' "$auxos_cmdline" > "$tmp/cmdline.txt" || {
+    echo '生成 AuxOS cmdline 失败。' >&2; exit 1;
+  }
+  printf 'dtb_source=%s dtb_bytes=%s\ncmdline=%s\n' \
+    "$live_dtb" "$dtb_bytes" "$auxos_cmdline" >> "$log" 2>/dev/null || true
+fi
 esp=$(piano_find_esp) || { echo '未找到 SunUEFI ESP 分区，请先创建或安装启动镜像。' >&2; exit 1; }
 mount -t vfat -o rw,nosuid,nodev,uid=0,gid=0,fmask=0077,dmask=0077 \
   "$esp" "$mnt" 2>/dev/null || { echo '无法挂载 ESP 分区。' >&2; exit 1; }
 mounted=true
 mkdir -p "$mnt/EFI/AuxiliaryOS" || { echo '无法创建 ESP 目录。' >&2; exit 1; }
 cp "$out" "$mnt/EFI/AuxiliaryOS/AuxOsBoot.efi" || { echo '写入 ESP 失败，请检查剩余空间。' >&2; exit 1; }
+if [ "$direct_efi" = true ]; then
+  cp "$dtb" "$mnt/dtb.dtb" || { echo '写入实时设备树到 ESP 失败。' >&2; exit 1; }
+  cp "$tmp/cmdline.txt" "$mnt/cmdline.txt" || { echo '写入 AuxOS cmdline 到 ESP 失败。' >&2; exit 1; }
+fi
 sync
 umount "$mnt" || { echo '卸载 ESP 失败。' >&2; exit 1; }
 mounted=false

@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import io
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -197,6 +198,18 @@ class AuxiliaryOsPackagingTests(unittest.TestCase):
             self.convert(apk(kernel, compressed_digest="0" * 64))
         with self.assertRaisesRegex(ValueError, "Decompressed APK kernel does not match"):
             self.convert(apk(kernel, kernel_digest="0" * 64))
+
+    def test_device_installer_materializes_runtime_fdt_and_cmdline(self):
+        script = (ROOT / "android/module/install-auxos.sh").read_bytes().replace(b"\r\n", b"\n")
+        self.assertNotIn(b"\r", script)
+        syntax = subprocess.run(["sh", "-n"], input=script, capture_output=True)
+        self.assertEqual(syntax.returncode, 0, syntax.stderr.decode())
+        self.assertIn(b"live_dtb=/sys/firmware/fdt", script)
+        self.assertIn(
+            b"auxos_cmdline='loglevel=6 panic=30 qcom_scm.download_mode=mini "
+            b"usb_gadget_functions=adb display_no_firmware_fb'", script)
+        self.assertIn(b'cp "$dtb" "$mnt/dtb.dtb"', script)
+        self.assertIn(b'cp "$tmp/cmdline.txt" "$mnt/cmdline.txt"', script)
 
 
 if __name__ == "__main__":
