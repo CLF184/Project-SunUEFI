@@ -2,10 +2,12 @@
 
 import gzip
 import hashlib
+import io
 import struct
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -62,6 +64,42 @@ def pe_template():
     raw[:4] = b"REL\0"
     base = bytes(dos + pe)
     return base + bytes(0x400 - len(base)) + bytes(raw)
+
+
+APK_KERNEL_ZST = bytes.fromhex(
+    "28b52ffd60000ffd0000984d5a00400000005045000064aa000b02000a000410005ff7b1a5317b9f43"
+)
+NON_PE_KERNEL_ZST = bytes.fromhex(
+    "28b52ffd60000f9d0000480000100041524d6400031000c0f7b5077758"
+)
+
+
+def apk(kernel, kernel_zst=None, *, compressed_digest=None, kernel_digest=None):
+    if kernel_zst is None:
+        kernel_zst = APK_KERNEL_ZST
+    compressed_digest = compressed_digest or hashlib.sha256(kernel_zst).hexdigest()
+    kernel_digest = kernel_digest or hashlib.sha256(kernel).hexdigest()
+    manifest = (
+        f"builtin/kernel.zst {compressed_digest} -\n"
+        f"builtin/kernel {kernel_digest} -\n"
+        "builtin/version.txt " + "0" * 64 + " -\n"
+    ).encode()
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as output:
+        output.writestr("assets/asset-manifest.txt", manifest, compress_type=zipfile.ZIP_DEFLATED)
+        output.writestr("assets/builtin/kernel.zst", kernel_zst, compress_type=zipfile.ZIP_STORED)
+    return archive.getvalue()
+
+
+def apk_kernel():
+    kernel = bytearray(4096)
+    kernel[:2] = b"MZ"
+    struct.pack_into("<I", kernel, 0x3C, 0x40)
+    kernel[0x40:0x44] = b"PE\0\0"
+    struct.pack_into("<H", kernel, 0x44, 0xAA64)
+    struct.pack_into("<H", kernel, 0x58, 0x20B)
+    struct.pack_into("<H", kernel, 0x58 + 68, 10)
+    return bytes(kernel)
 
 
 class AuxiliaryOsPackagingTests(unittest.TestCase):
@@ -131,6 +169,34 @@ class AuxiliaryOsPackagingTests(unittest.TestCase):
         source, _, _, _ = image(dtb_size=MAX_DTB + 1)
         with self.assertRaisesRegex(ValueError, "DTB exceeds"):
             self.convert(source)
+
+    def test_apk_outputs_the_kernel_pe_directly_as_the_efi_application(self):
+        kernel = apk_kernel()
+        output, record = self.convert(apk(kernel))
+        self.assertEqual(output, kernel)
+        pe_offset = struct.unpack_from("<I", output, 0x3C)[0]
+        self.assertEqual(output[pe_offset:pe_offset + 4], b"PE\0\0")
+        self.assertEqual(struct.unpack_from("<H", output, pe_offset + 4)[0], 0xAA64)
+        self.assertEqual(struct.unpack_from("<H", output, pe_offset + 24)[0], 0x20B)
+        self.assertEqual(struct.unpack_from("<H", output, pe_offset + 24 + 68)[0], 10)
+        self.assertTrue(record["direct_efi"])
+        self.assertTrue(record["single_file"])
+        self.assertEqual(record["source_kind"], "apk")
+        self.assertEqual(record["payload_bytes"], len(kernel))
+
+    def test_apk_rejects_a_kernel_without_a_uefi_pe_header(self):
+        kernel = bytearray(4096)
+        kernel[56:60] = b"ARMd"
+        struct.pack_into("<QQ", kernel, 8, 0, len(kernel))
+        with self.assertRaisesRegex(ValueError, "not a UEFI PE image"):
+            self.convert(apk(bytes(kernel), NON_PE_KERNEL_ZST))
+
+    def test_apk_rejects_manifest_hash_mismatch(self):
+        kernel = apk_kernel()
+        with self.assertRaisesRegex(ValueError, "kernel.zst does not match"):
+            self.convert(apk(kernel, compressed_digest="0" * 64))
+        with self.assertRaisesRegex(ValueError, "Decompressed APK kernel does not match"):
+            self.convert(apk(kernel, kernel_digest="0" * 64))
 
 
 if __name__ == "__main__":

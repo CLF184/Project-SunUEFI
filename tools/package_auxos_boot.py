@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Convert an AuxiliaryOS Android boot v0 image to the SUNUEFI-AUXv2 payload."""
+"""Convert an AuxiliaryOS release APK to its EFI kernel or a boot image to SUNUEFI-AUXv2."""
 
 import hashlib
+import io
 import re
+import shutil
 import struct
+import subprocess
+import zipfile
 import zlib
 from pathlib import Path
 
@@ -11,11 +15,14 @@ PAGE = 2048
 V0_HEADER = 1632
 LOW_BUDGET = 64 * 1024 * 1024
 MAX_KERNEL = 64 * 1024 * 1024
+MAX_ZSTD = 64 * 1024 * 1024
 MAX_RAMDISK = 16 * 1024 * 1024
 MAX_DTB = 0x1F0000
 AUX_HEADER = 4096
 AUX_ALIGN = 4096
 AUX_MAGIC = b"SUNUEFI-AUXv1\0"
+APK_KERNEL_MEMBER = "assets/builtin/kernel.zst"
+APK_MANIFEST_MEMBER = "assets/asset-manifest.txt"
 
 
 def align(value, page=PAGE):
@@ -30,8 +37,134 @@ def fdt_bytes(blob):
         raise ValueError("AuxiliaryOS appended DTB is not one complete tree")
 
 
-def compact(source):
-    data = source.read_bytes()
+def _zstd_decompress(data):
+    if len(data) > MAX_ZSTD:
+        raise ValueError("AuxiliaryOS kernel.zst exceeds the compressed kernel limit")
+
+    try:
+        from compression import zstd as zstd_module
+    except ImportError:
+        zstd_module = None
+    if zstd_module is not None:
+        info = zstd_module.get_frame_info(data)
+        size = info.decompressed_size
+        if size < 0 or size > MAX_KERNEL:
+            raise ValueError("AuxiliaryOS kernel.zst has an invalid decompressed size")
+        decompressor = zstd_module.ZstdDecompressor()
+        output = decompressor.decompress(data, max_length=size + 1)
+        if len(output) != size or len(output) > MAX_KERNEL or not decompressor.eof or decompressor.unused_data:
+            raise ValueError("AuxiliaryOS kernel.zst is incomplete or exceeds the kernel limit")
+        return output
+
+    try:
+        import zstandard as zstd_module
+    except ImportError:
+        zstd_module = None
+    if zstd_module is not None:
+        try:
+            with zstd_module.ZstdDecompressor().stream_reader(
+                io.BytesIO(data), read_across_frames=False
+            ) as reader:
+                output = reader.read(MAX_KERNEL + 1)
+        except zstd_module.ZstdError as error:
+            raise ValueError("AuxiliaryOS kernel.zst cannot be decompressed") from error
+        if len(output) > MAX_KERNEL:
+            raise ValueError("AuxiliaryOS kernel.zst exceeds the kernel limit")
+        return output
+
+    executable = shutil.which("zstd")
+    if executable is None:
+        raise ValueError("zstd is required to read an AuxiliaryOS release APK")
+    result = subprocess.run(
+        [executable, "-q", "-d", "-c"],
+        input=data,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise ValueError("AuxiliaryOS kernel.zst cannot be decompressed")
+    if len(result.stdout) > MAX_KERNEL:
+        raise ValueError("AuxiliaryOS kernel.zst exceeds the kernel limit")
+    return result.stdout
+
+
+def _manifest_digest(manifest, name):
+    for line in manifest.splitlines():
+        fields = line.split()
+        if len(fields) >= 2 and fields[0] == name:
+            digest = fields[1].lower()
+            if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+                raise ValueError("APK asset manifest contains an invalid SHA-256 digest")
+            return digest
+    raise ValueError("APK asset manifest is missing " + name)
+
+
+def _kernel_placement(kernel):
+    if len(kernel) < 64 or kernel[56:60] not in (b"ARMd", b"ARM\x64"):
+        raise ValueError("AuxiliaryOS kernel is not an AArch64 Image")
+    kernel_offset, kernel_span = struct.unpack_from("<QQ", kernel, 8)
+    if kernel_offset % 4096 or kernel_span < len(kernel) or kernel_span > 0x10000000:
+        raise ValueError("Unsupported AuxiliaryOS kernel placement or span")
+    return kernel_offset, kernel_span
+
+
+def _validate_efi_image(kernel):
+    if len(kernel) < 4096 or kernel[:2] != b"MZ":
+        raise ValueError("APK kernel is not a UEFI PE image")
+    pe_offset = struct.unpack_from("<I", kernel, 0x3C)[0]
+    if pe_offset + 94 > len(kernel) or kernel[pe_offset:pe_offset + 4] != b"PE\0\0":
+        raise ValueError("APK kernel has no valid PE header")
+    machine = struct.unpack_from("<H", kernel, pe_offset + 4)[0]
+    optional = pe_offset + 24
+    magic = struct.unpack_from("<H", kernel, optional)[0]
+    subsystem = struct.unpack_from("<H", kernel, optional + 68)[0]
+    if machine != 0xAA64 or magic != 0x20B or subsystem != 10:
+        raise ValueError("APK kernel is not an AArch64 UEFI application")
+
+
+def _compact_apk(data):
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as error:
+        raise ValueError("Source is not a valid AuxiliaryOS APK") from error
+    with archive:
+        names = archive.namelist()
+        for member in (APK_MANIFEST_MEMBER, APK_KERNEL_MEMBER):
+            if names.count(member) != 1:
+                raise ValueError("APK is missing one unique " + member)
+        compressed_size = archive.getinfo(APK_KERNEL_MEMBER).file_size
+        if compressed_size <= 0 or compressed_size > MAX_ZSTD:
+            raise ValueError("AuxiliaryOS kernel.zst exceeds the compressed kernel limit")
+        manifest = archive.read(APK_MANIFEST_MEMBER).decode("utf-8")
+        kernel_zst = archive.read(APK_KERNEL_MEMBER)
+
+    expected_zst = _manifest_digest(manifest, "builtin/kernel.zst")
+    expected_kernel = _manifest_digest(manifest, "builtin/kernel")
+    if hashlib.sha256(kernel_zst).hexdigest() != expected_zst:
+        raise ValueError("APK kernel.zst does not match its asset manifest")
+    kernel = _zstd_decompress(kernel_zst)
+    if hashlib.sha256(kernel).hexdigest() != expected_kernel:
+        raise ValueError("Decompressed APK kernel does not match its asset manifest")
+    _validate_efi_image(kernel)
+    return kernel, {
+        "format": "PE32+ AArch64 EFI application",
+        "source_kind": "apk",
+        "direct_efi": True,
+        "single_file": True,
+        "source_sha256": hashlib.sha256(data).hexdigest(),
+        "source_bytes": len(data),
+        "kernel_bytes": len(kernel),
+        "kernel_packed_bytes": len(kernel),
+        "kernel_packed_sha256": hashlib.sha256(kernel).hexdigest(),
+        "payload_bytes": len(kernel),
+        "payload_sha256": hashlib.sha256(kernel).hexdigest(),
+        "compression": "none",
+        "full_auxiliaryos": True,
+    }
+
+
+def _compact_boot(data):
     if len(data) < V0_HEADER or data[:8] != b"ANDROID!":
         raise ValueError("Source is not an Android boot image")
     kernel_size, kernel_addr, ramdisk_size, ramdisk_addr, second_size = struct.unpack_from(
@@ -50,14 +183,10 @@ def compact(source):
     if len(kernel) > MAX_KERNEL or not decoder.eof:
         raise ValueError("AuxiliaryOS gzip kernel is incomplete or exceeds the kernel limit")
     dtb = decoder.unused_data
-    if kernel[56:60] != b"ARMd" and kernel[56:60] != b"ARM\x64":
-        raise ValueError("AuxiliaryOS kernel is not an AArch64 Image")
+    kernel_offset, kernel_span = _kernel_placement(kernel)
     if len(dtb) > MAX_DTB:
         raise ValueError("AuxiliaryOS appended DTB exceeds the loader limit")
     fdt_bytes(dtb)
-    kernel_offset, kernel_span = struct.unpack_from("<QQ", kernel, 8)
-    if kernel_offset % 4096 or kernel_span < len(kernel) or kernel_span > 0x10000000:
-        raise ValueError("Unsupported AuxiliaryOS kernel placement or span")
     if ramdisk_size > MAX_RAMDISK:
         raise ValueError("AuxiliaryOS ramdisk exceeds the loader limit")
     ramdisk = data[ramdisk_start:ramdisk_start + ramdisk_size]
@@ -115,6 +244,9 @@ def compact(source):
     body[:AUX_HEADER] = header
     return bytes(body), {
         "format": "SUNUEFI-AUXv2",
+        "source_kind": "boot-v0",
+        "direct_efi": False,
+        "single_file": False,
         "source_sha256": hashlib.sha256(data).hexdigest(),
         "source_bytes": len(data),
         "kernel_bytes": len(kernel),
@@ -134,3 +266,10 @@ def compact(source):
         "compression": "none",
         "full_auxiliaryos": True,
     }
+
+
+def compact(source):
+    data = source.read_bytes()
+    if data[:4] in (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"):
+        return _compact_apk(data)
+    return _compact_boot(data)

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-/* Convert an AuxiliaryOS Android boot v0 image into one AuxOsBoot EFI.
- * The EFI contains the uncompressed kernel, initrd and DTB; no other file is
- * read at boot. The same conversion is available on the PC through
- * tools/build_auxos_efi.py.
+/* Build one AuxOsBoot EFI from an AuxiliaryOS release APK or Android boot v0
+ * image. An APK contains a self-contained AArch64 UEFI kernel PE and is written
+ * directly as AuxOsBoot.efi; a legacy boot image is wrapped for the raw loader.
+ * The same conversion is available on the PC through tools/build_auxos_efi.py.
  */
 #define _GNU_SOURCE
 #include <ctype.h>
@@ -18,6 +18,10 @@
 #include <unistd.h>
 #include <zlib.h>
 
+size_t ZSTD_decompress(void *dst, size_t dst_capacity, const void *src, size_t src_size);
+unsigned long long ZSTD_getFrameContentSize(const void *src, size_t src_size);
+unsigned ZSTD_isError(size_t result);
+
 #define PAGE 2048u
 #define AUX_HEADER 4096u
 #define AUX_ALIGN 4096u
@@ -25,6 +29,7 @@
 #define MAX_KERNEL (64u * 1024u * 1024u)
 #define MAX_DTB 0x1F0000u
 #define MAX_RAMDISK (16u * 1024u * 1024u)
+#define MAX_ZSTD (64u * 1024u * 1024u)
 
 struct blob { unsigned char *data; size_t size; };
 
@@ -37,6 +42,7 @@ static void require(int ok, const char *message) { if (!ok) fail(message); }
 static uint32_t le32(const unsigned char *p) {
   return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
+static uint16_t le16(const unsigned char *p) { return (uint16_t)(p[0] | (uint16_t)p[1] << 8); }
 static uint64_t le64(const unsigned char *p) { return le32(p) | (uint64_t)le32(p + 4) << 32; }
 static uint32_t be32(const unsigned char *p) {
   return p[3] | (uint32_t)p[2] << 8 | (uint32_t)p[1] << 16 | (uint32_t)p[0] << 24;
@@ -92,6 +98,13 @@ static void sha256(unsigned char out[32], const unsigned char *data, size_t size
   SHA256Final(out, &context);
 }
 
+static void sha256_hex(char out[65], const unsigned char *data, size_t size) {
+  unsigned char digest[32];
+  sha256(digest, data, size);
+  for (size_t i = 0; i < sizeof(digest); ++i) snprintf(out + i * 2, 3, "%02x", digest[i]);
+  out[64] = 0;
+}
+
 static struct blob gunzip(const unsigned char *source, size_t source_bytes, size_t *consumed) {
   z_stream stream;
   memset(&stream, 0, sizeof(stream));
@@ -115,6 +128,139 @@ static struct blob gunzip(const unsigned char *source, size_t source_bytes, size
   inflateEnd(&stream);
   struct blob blob = {output, bytes};
   return blob;
+}
+
+static struct blob inflate_raw(const unsigned char *source, size_t source_bytes, size_t output_size) {
+  require(source_bytes <= UINT32_MAX && output_size <= UINT32_MAX, "deflate entry is too large");
+  z_stream stream;
+  memset(&stream, 0, sizeof(stream));
+  require(inflateInit2(&stream, -15) == Z_OK, "raw deflate init failed");
+  unsigned char *output = malloc(output_size ? output_size : 1);
+  if (!output) {
+    inflateEnd(&stream);
+    fail("out of memory");
+  }
+  stream.next_in = (Bytef *)source;
+  stream.avail_in = (uInt)source_bytes;
+  stream.next_out = output;
+  stream.avail_out = (uInt)output_size;
+  int result = inflate(&stream, Z_FINISH);
+  size_t produced = (size_t)stream.total_out;
+  inflateEnd(&stream);
+  if (result != Z_STREAM_END || produced != output_size) {
+    free(output);
+    fail("deflate entry is incomplete or has the wrong size");
+  }
+  struct blob blob = {output, produced};
+  return blob;
+}
+
+static struct blob unzstd(const unsigned char *source, size_t source_bytes) {
+  unsigned long long size = ZSTD_getFrameContentSize(source, source_bytes);
+  require(size != UINT64_MAX && size != UINT64_MAX - 1 && size > 0 && size <= MAX_KERNEL,
+          "zstd kernel has an invalid decompressed size");
+  unsigned char *output = malloc((size_t)size);
+  require(output != NULL, "out of memory");
+  size_t result = ZSTD_decompress(output, (size_t)size, source, source_bytes);
+  if (ZSTD_isError(result) || result != (size_t)size) {
+    free(output);
+    fail("zstd kernel cannot be decompressed");
+  }
+  struct blob blob = {output, result};
+  return blob;
+}
+
+static struct blob zip_read_member(const struct blob *zip, const char *name) {
+  size_t name_size = strlen(name);
+  require(zip->size >= 22 && zip->size <= UINT32_MAX, "APK is not a valid ZIP archive");
+  size_t search_min = zip->size > 22 + 65535 ? zip->size - 22 - 65535 : 0;
+  size_t eocd = SIZE_MAX;
+  for (size_t pos = zip->size - 22;; --pos) {
+    if (!memcmp(zip->data + pos, "PK\x05\x06", 4) &&
+        pos + 22 + le16(zip->data + pos + 20) == zip->size) {
+      eocd = pos;
+      break;
+    }
+    if (pos == search_min) break;
+  }
+  require(eocd != SIZE_MAX && eocd + 22 <= zip->size, "APK is not a valid ZIP archive");
+  require(le16(zip->data + eocd + 4) == 0 && le16(zip->data + eocd + 6) == 0,
+          "multi-disk APK archives are unsupported");
+  require(le16(zip->data + eocd + 8) == le16(zip->data + eocd + 10),
+          "incomplete APK central directory is unsupported");
+  unsigned entries = le16(zip->data + eocd + 10);
+  uint32_t directory_size = le32(zip->data + eocd + 12);
+  uint32_t directory = le32(zip->data + eocd + 16);
+  require(entries > 0 && entries != 0xffffu && directory_size != UINT32_MAX && directory != UINT32_MAX &&
+              (size_t)directory + directory_size <= eocd,
+          "ZIP64 or truncated APK archives are unsupported");
+  size_t pos = directory;
+  for (unsigned index = 0; index < entries; ++index) {
+    require(pos + 46 <= zip->size && !memcmp(zip->data + pos, "PK\x01\x02", 4),
+            "APK central directory is invalid");
+    uint16_t flags = le16(zip->data + pos + 8);
+    uint16_t method = le16(zip->data + pos + 10);
+    uint32_t compressed = le32(zip->data + pos + 20);
+    uint32_t uncompressed = le32(zip->data + pos + 24);
+    uint16_t filename_size = le16(zip->data + pos + 28);
+    uint16_t extra_size = le16(zip->data + pos + 30);
+    uint16_t comment_size = le16(zip->data + pos + 32);
+    uint32_t local = le32(zip->data + pos + 42);
+    size_t next = pos + 46 + filename_size + extra_size + comment_size;
+    require(next <= zip->size, "APK central directory entry is truncated");
+    if (filename_size == name_size && !memcmp(zip->data + pos + 46, name, name_size)) {
+      require(!(flags & 1), "encrypted APK entries are unsupported");
+      require(compressed != UINT32_MAX && uncompressed != UINT32_MAX && local + 30 <= zip->size &&
+                  !memcmp(zip->data + local, "PK\x03\x04", 4),
+              "APK local entry is invalid");
+      uint16_t local_name = le16(zip->data + local + 26);
+      uint16_t local_extra = le16(zip->data + local + 28);
+      size_t data_offset = (size_t)local + 30 + local_name + local_extra;
+      require(data_offset <= zip->size && compressed <= zip->size - data_offset,
+              "APK compressed entry exceeds archive");
+      if (method == 0) {
+        require(compressed == uncompressed, "stored APK entry size differs");
+        unsigned char *copy = malloc(uncompressed ? uncompressed : 1);
+        require(copy != NULL, "out of memory");
+        memcpy(copy, zip->data + data_offset, uncompressed);
+        struct blob result = {copy, uncompressed};
+        return result;
+      }
+      require(method == 8, "APK member uses an unsupported compression method");
+      return inflate_raw(zip->data + data_offset, compressed, uncompressed);
+    }
+    pos = next;
+  }
+  fail("APK is missing a required entry");
+  struct blob missing = {NULL, 0};
+  return missing;
+}
+
+static int manifest_digest(const struct blob *manifest, const char *name, char out[65]) {
+  size_t name_size = strlen(name);
+  size_t pos = 0;
+  while (pos < manifest->size) {
+    size_t line_end = pos;
+    while (line_end < manifest->size && manifest->data[line_end] != '\n') ++line_end;
+    size_t key_end = pos;
+    while (key_end < line_end && !isspace(manifest->data[key_end])) ++key_end;
+    size_t value = key_end;
+    while (value < line_end && isspace(manifest->data[value])) ++value;
+    size_t value_end = value;
+    while (value_end < line_end && !isspace(manifest->data[value_end])) ++value_end;
+    if (key_end - pos == name_size && !memcmp(manifest->data + pos, name, name_size)) {
+      if (value_end - value != 64) return 0;
+      for (size_t index = 0; index < 64; ++index) {
+        unsigned char ch = manifest->data[value + index];
+        if (!isxdigit(ch)) return 0;
+        out[index] = (char)tolower(ch);
+      }
+      out[64] = 0;
+      return 1;
+    }
+    pos = line_end < manifest->size ? line_end + 1 : manifest->size;
+  }
+  return 0;
 }
 
 static size_t last_section(const unsigned char *pe, size_t pe_bytes, size_t *section_offset,
@@ -245,7 +391,37 @@ static void copy_cmdline(unsigned char *output, size_t capacity, const unsigned 
   memcpy(output + used, disabled, sizeof(disabled));
 }
 
-static struct blob make_payload(const struct blob *image) {
+static void validate_efi_image(const struct blob *kernel) {
+  require(kernel->size >= 4096 && kernel->data[0] == 'M' && kernel->data[1] == 'Z',
+          "APK kernel is not a UEFI PE image");
+  uint32_t pe = le32(kernel->data + 0x3c);
+  require((size_t)pe + 94 <= kernel->size && !memcmp(kernel->data + pe, "PE\0\0", 4),
+          "APK kernel has no valid PE header");
+  require(le16(kernel->data + pe + 4) == 0xaa64 && le16(kernel->data + pe + 24) == 0x20b &&
+              le16(kernel->data + pe + 24 + 68) == 10,
+          "APK kernel is not an AArch64 UEFI application");
+}
+
+static struct blob load_apk_kernel(const struct blob *apk) {
+  struct blob manifest = zip_read_member(apk, "assets/asset-manifest.txt");
+  struct blob kernel_zst = zip_read_member(apk, "assets/builtin/kernel.zst");
+  char expected_zst[65], expected_kernel[65], actual[65];
+  require(manifest_digest(&manifest, "builtin/kernel.zst", expected_zst),
+          "APK asset manifest is missing builtin/kernel.zst");
+  require(manifest_digest(&manifest, "builtin/kernel", expected_kernel),
+          "APK asset manifest is missing builtin/kernel");
+  free(manifest.data);
+  sha256_hex(actual, kernel_zst.data, kernel_zst.size);
+  require(!strcmp(actual, expected_zst), "APK kernel.zst does not match its asset manifest");
+  struct blob kernel = unzstd(kernel_zst.data, kernel_zst.size);
+  free(kernel_zst.data);
+  sha256_hex(actual, kernel.data, kernel.size);
+  require(!strcmp(actual, expected_kernel), "decompressed APK kernel does not match its asset manifest");
+  validate_efi_image(&kernel);
+  return kernel;
+}
+
+static struct blob make_boot_payload(const struct blob *image) {
   const unsigned char *data = image->data;
   require(image->size >= 2048 && !memcmp(data, "ANDROID!", 8), "source is not an Android boot image");
   uint32_t kernel_size = le32(data + 8), kernel_addr = le32(data + 12);
@@ -310,19 +486,34 @@ static struct blob make_payload(const struct blob *image) {
 
 int main(int argc, char **argv) {
   if (argc != 5 || strcmp(argv[1], "generate")) {
-    fprintf(stderr, "usage: piano-auxos-efi generate IMAGE TEMPLATE OUTPUT\n");
+    fprintf(stderr, "usage: piano-auxos-efi generate SOURCE TEMPLATE OUTPUT\n");
     return 2;
   }
   struct blob image = read_file(argv[2]);
+  int single_file = image.size >= 4 && !memcmp(image.data, "PK\x03\x04", 4);
+  if (single_file) {
+    struct blob kernel = load_apk_kernel(&image);
+    write_file(argv[4], kernel.data, kernel.size);
+    unsigned char digest[32];
+    sha256(digest, kernel.data, kernel.size);
+    char hex[65];
+    for (size_t i = 0; i < 32; ++i) snprintf(hex + i * 2, 3, "%02x", digest[i]);
+    printf("{\"output\":\"%s\",\"bytes\":%zu,\"sha256\":\"%s\",\"payload_bytes\":%zu,"
+           "\"source_kind\":\"apk\",\"single_file\":true,\"direct_efi\":true}\n",
+           argv[4], kernel.size, hex, kernel.size);
+    free(image.data); free(kernel.data);
+    return 0;
+  }
   struct blob template_blob = read_file(argv[3]);
-  struct blob payload = make_payload(&image);
+  struct blob payload = make_boot_payload(&image);
   struct blob output = append_payload(&template_blob, &payload);
   unsigned char digest[32];
   sha256(digest, output.data, output.size);
   char hex[65];
   for (size_t i = 0; i < 32; ++i) snprintf(hex + i * 2, 3, "%02x", digest[i]);
   write_file(argv[4], output.data, output.size);
-  printf("{\"output\":\"%s\",\"bytes\":%zu,\"sha256\":\"%s\",\"payload_bytes\":%zu}\n",
+  printf("{\"output\":\"%s\",\"bytes\":%zu,\"sha256\":\"%s\",\"payload_bytes\":%zu,"
+         "\"source_kind\":\"boot-v0\",\"single_file\":false,\"direct_efi\":false}\n",
          argv[4], output.size, hex, payload.size);
   free(image.data); free(template_blob.data); free(payload.data); free(output.data);
   return 0;

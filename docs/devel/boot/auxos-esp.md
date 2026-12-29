@@ -1,27 +1,27 @@
 # AuxOS 单 EFI 启动
 
-早期选择器选择 `WINDOWS` 后，固件从 ESP 加载 `\EFI\AuxiliaryOS\AuxOsBoot.efi`。这个 EFI 同时包含加载器和 AuxOS 的未压缩内核、initrd、DTB；固件不再读取单独的 `auxos.bin`，也不再解析 AuxOS 的容器格式。
+早期选择器选择 `WINDOWS` 后，固件从 ESP 加载 `\EFI\AuxiliaryOS\AuxOsBoot.efi`。APK 输入直接把这个文件写成其自带的 AArch64 UEFI 内核 PE；旧 boot 镜像则写成包含加载器、内核、initrd 和 DTB 的引导应用。固件不再读取单独的 `auxos.bin`。
 
 引导助手的启动页提供 Android、UEFI、Windows 三条路线。选择 Windows 并保存后，启动请求写入值 4，早期选择器默认选中 `WINDOWS`，倒计时结束直接进入 AuxOS。选择 UEFI 时仍按 Linux／启动菜单／固件设置的持久请求工作。切换 Windows 前，助手会检查 ESP 上是否存在 `\EFI\AuxiliaryOS\AuxOsBoot.efi`。
 
 ## 转换
 
-镜像不随产品和仓库分发。用户在引导助手维护页选择本地 `auxos.img`，设备端 `android/native/piano-auxos-efi.c` 完成转换并写入 ESP；`tools/build_auxos_efi.py` 是同一转换的 PC 版本。设备端按存储页镜像选择相同的范围查找所选文件：本地共享存储根目录、最多 32 层、不跟随目录符号链接，同名同大小的文件必须唯一。
+输入不随产品和仓库分发。用户在引导助手维护页选择本地 AuxOS APK 或 Android boot v0 `auxos.img`，设备端 `android/native/piano-auxos-efi.c` 按输入格式选择对应解析路径并写入 ESP；`tools/build_auxos_efi.py` 是同一转换的 PC 版本。设备端按存储页镜像选择相同的范围查找所选文件：本地共享存储根目录、最多 32 层、不跟随目录符号链接，同名同大小的文件必须唯一。
 
-转换读取 Android boot v0 镜像：
+APK 路径读取 `assets/asset-manifest.txt` 和 `assets/builtin/kernel.zst`，校验两者的 SHA-256 后用 zstd 解压，确认结果是 PE32+ AArch64 UEFI application，再原样输出为 `AuxOsBoot.efi`。内核自带的 EFI loader 会处理 UEFI 内存图、FDT、EFI framebuffer、内嵌 `/usr` initramfs 和 ExitBootServices，不需要外层 `SUNUEFI-AUXv1` 包装。旧 Android boot v0 镜像仍按原方式读取：
 
 1. 取出 gzip 内核、cpio initrd、appended DTB 和 cmdline；
 2. 解压 gzip 内核，限制内核、initrd 和 DTB 的大小；
-3. 生成 `SUNUEFI-AUXv1` 头，`Version=2` 表示未压缩，记录各段偏移、大小和 SHA-256；
+3. 生成 `SUNUEFI-AUXv1` 头，`Version=2` 表示未压缩，记录各段偏移、大小和 SHA-256；单文件模式的两个偏移和大小都写 0，空段哈希写 SHA-256 空值；
 4. 把载荷追加到 `AuxOsBootTemplate.efi` 的可加载 PE 节，更新节表和 `SizeOfImage`；
 5. 输出单个 `AuxOsBoot.efi`。
 
-生成 EFI 时，设备端和 PC 端都从 cmdline 中移除原有的自动重启设置及其原因，写入 `panic=0 reboot_timeout=0`。这会关闭 AuxOS 内核 panic 后和开机超时后的自动重启。已生成的 EFI 需要重新导入镜像或在 PC 上重新转换。
+生成 EFI 时，legacy boot 镜像路径从 cmdline 中移除原有的自动重启设置及其原因，写入 `panic=0 reboot_timeout=0`。APK 路径不修改内核；如果 ESP 上没有 LoadOptions，AuxOS 的 EFI loader 仍按自身规则读取根目录的 `cmdline.txt` 或使用默认值。输入的 APK 或旧 boot 镜像更新后，需要重新导入或在 PC 上重新转换。
 
 PC 端需要先用 `./build.sh uefi` 生成模板：
 
 ```sh
-python3 tools/build_auxos_efi.py AuxiliaryOS.img \
+python3 tools/build_auxos_efi.py AuxOS-release.apk \
   -o AuxOsBoot.efi --template artifacts/product/AuxOsBootTemplate.efi
 ```
 
@@ -29,11 +29,10 @@ python3 tools/build_auxos_efi.py AuxiliaryOS.img \
 
 ## 启动
 
-1. 固件在 UFS 发布后找到产品 ESP，`LoadImage` 启动 `AuxOsBoot.efi`；
-2. 应用扫描自身镜像，找到 `SUNUEFI-AUXv1` 头（Version=2），先比对内核、initrd、DTB 的 SHA-256；
-3. 把内核复制到 `0xA8000000 + KernelOffset`，复制 initrd 和 DTB；
-4. 用 BootShim 的 FDT 替换 `/memory/reg`、选择面板、修补 Gunyah，设置 initrd 和 bootargs。AuxOS 占位 DTB 必须由同一个 `/memory` 节点覆盖内核、DTB 和 initrd 三个区间；拆成多个 memory 节点会拒绝启动；
-5. 调用 `PianoProductBeforeExitBootServices`，由 owner ledger 关闭 UFS、USB、输入和显示；
-6. ExitBootServices 后跳入 AuxOS 内核。
+1. 固件在 UFS 发布后找到产品 ESP，`LoadImage` 加载 `AuxOsBoot.efi` 并 `StartImage`；
+2. APK 路径中，`AuxOsBoot.efi` 就是 AuxOS 内核的 PE32+ EFI 入口；内核自己的 UEFI loader 读取 FDT、查找 EFI framebuffer、加载 FDT 指定的外部 initramfs（如有），并把 UEFI 内存图完整性信息写入 `/chosen`；
+3. 内核调用 ExitBootServices 时，DxeCore 的 product exit hook 校验当前镜像正是已加载的 `AuxOsBoot.efi`，由 owner ledger 关闭 UFS、USB、输入和显示；
+4. 旧 `img` 路径中，外层 `AuxOsBoot.efi` 扫描 `SUNUEFI-AUXv1` 头，校验并复制内核、initrd、DTB，修订 `/memory/reg`、选择面板和 Gunyah，设置 bootargs，再用同样的 owner ledger 退出并跳入内核；
+5. 退出后进入 AuxOS。
 
 应用缺失、载荷头无效或 SHA 不匹配时停在错误页，不会回退到其他镜像。

@@ -16,7 +16,7 @@ ZLIB = ('adler32.c', 'crc32.c', 'inflate.c', 'inftrees.c', 'inffast.c', 'zutil.c
 ZLIB_DIR = ROOT / 'upstream/simple-init/libs/zlib'
 LIBMD_DIR = ROOT / 'upstream/simple-init/libs/libmd'
 SOURCES = (ROOT / 'android/native/piano-auxos-efi.c', LIBMD_DIR / 'src/sha2.c',
-           *(ZLIB_DIR / name for name in ZLIB))
+           ROOT / 'vendor/zstd/zstddeclib.c', *(ZLIB_DIR / name for name in ZLIB))
 
 
 def sha(path):
@@ -85,8 +85,12 @@ def verify(binary, image, template, output):
         raise ValueError('AuxOsBoot.efi size differs from its report')
     from build_auxos_efi import append_payload
     from package_auxos_boot import compact
-    payload, _ = compact(image)
-    expected, layout = append_payload(template.read_bytes(), payload)
+    payload, packaging = compact(image)
+    if packaging.get('direct_efi'):
+        expected = payload
+        layout = {'payload_offset': 0, 'payload_bytes': len(payload), 'image_bytes': len(payload)}
+    else:
+        expected, layout = append_payload(template.read_bytes(), payload)
     if target.read_bytes() != expected:
         raise ValueError('Native converter differs from the Python converter')
     result.update({'byte_equal_to_python': True, 'layout': layout,

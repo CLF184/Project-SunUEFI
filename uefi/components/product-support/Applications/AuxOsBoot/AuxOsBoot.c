@@ -37,7 +37,7 @@ typedef struct {
 STATIC CONST UINT8 mPayloadMagic[16]={'S','U','N','U','E','F','I','-','A','U','X','v','1',0,0,0};
 
 STATIC BOOLEAN Overlap(UINT64 A,UINT64 N,UINT64 B,UINT64 M){
-  return A>MAX_UINT64-N||B>MAX_UINT64-M||(A<B+M&&B<A+N);
+  return N&&M&&(A>MAX_UINT64-N||B>MAX_UINT64-M||(A<B+M&&B<A+N));
 }
 // The same fixed Kernel reservation used by the resident product. The map
 // lookup keeps the loader from treating arbitrary RAM as the reserved window.
@@ -79,16 +79,17 @@ STATIC EFI_STATUS AuxMemory(CONST VOID *Fdt,VOID *Tree,UINT64 Kernel,UINT64 Kern
   if(!Reg||Bytes<=0||Bytes%16)return EFI_COMPROMISED_DATA;
   CONST UINT64 Starts[]={Kernel,RAW_DTB,RAW_INITRD};
   CONST UINT64 Sizes[]={KernelBytes,DtbBytes,InitrdBytes};
-  UINTN Covered=0;
+  UINTN Covered=0,Required=0;
+  for(UINTN I=0;I<ARRAY_SIZE(Sizes);++I)if(Sizes[I])Required|=(UINTN)1<<I;
   for(INT32 Offset=0;Offset<Bytes;Offset+=16){
     UINT64 Base=SwapBytes64(ReadUnaligned64((CONST UINT64 *)(Reg+Offset)));
     UINT64 Length=SwapBytes64(ReadUnaligned64((CONST UINT64 *)(Reg+Offset+8)));
     if(Length>MAX_UINT64-Base)return EFI_COMPROMISED_DATA;
     for(UINTN I=0;I<ARRAY_SIZE(Starts);++I){
-      if(Starts[I]>=Base&&Starts[I]-Base<Length&&Sizes[I]<=Length-(Starts[I]-Base))Covered|=(UINTN)1<<I;
+      if(Sizes[I]&&Starts[I]>=Base&&Starts[I]-Base<Length&&Sizes[I]<=Length-(Starts[I]-Base))Covered|=(UINTN)1<<I;
     }
   }
-  if(Covered!=((UINTN)1<<ARRAY_SIZE(Starts))-1)return EFI_NOT_READY;
+  if(Covered!=Required)return EFI_NOT_READY;
   if(FdtSetProp(Tree,Target,"reg",Reg,(UINT32)Bytes))return EFI_COMPROMISED_DATA;
   return EFI_SUCCESS;
 }
@@ -98,13 +99,15 @@ STATIC BOOLEAN ValidHeader(CONST UINT8 *Aux,UINTN Available,PIANO_AUX_PAYLOAD *H
   // The header must fit inside the bytes that were actually loaded. Without
   // this check a magic near the image end makes Available-HeaderBytes wrap.
   if(H->HeaderBytes>Available-sizeof(*H))return FALSE;
+  BOOLEAN Single=H->RamdiskBytes==0&&H->DtbBytes==0&&H->RamdiskOffset==0&&H->DtbOffset==0;
+  BOOLEAN Full=H->RamdiskBytes>0&&H->RamdiskBytes<=RAW_INITRD_MAX&&
+    H->DtbBytes>=40&&H->DtbBytes<=RAW_DTB_MAX-0x10000&&H->RamdiskOffset%4096==0&&H->DtbOffset%4096==0&&
+    H->RamdiskOffset<=Available&&H->RamdiskBytes<=Available-H->RamdiskOffset&&
+    H->DtbOffset<=Available&&H->DtbBytes<=Available-H->DtbOffset;
   if(CompareMem(H->Magic,mPayloadMagic,sizeof(mPayloadMagic))||H->Version!=2||H->HeaderBytes!=0x1000||
      H->KernelBytes<64||H->KernelBytes>0x4000000||H->KernelPackedBytes!=H->KernelBytes||
      H->PageSize!=2048||H->KernelOffset%4096||H->KernelSpan<H->KernelBytes||H->KernelSpan>RAW_DTB-RAW_KERNEL||
-     H->RamdiskBytes==0||H->RamdiskBytes>RAW_INITRD_MAX||H->DtbBytes<40||H->DtbBytes>RAW_DTB_MAX-0x10000||
-     H->RamdiskOffset%4096||H->DtbOffset%4096||H->RamdiskOffset>Available||
-     H->KernelBytes>Available-H->HeaderBytes||H->RamdiskBytes>Available-H->RamdiskOffset||
-     H->DtbBytes>Available-H->DtbOffset||H->Cmdline[1535]||H->ExtraCmdline[511])return FALSE;
+     (!Single&&!Full)||H->KernelBytes>Available-H->HeaderBytes||H->Cmdline[1535]||H->ExtraCmdline[511])return FALSE;
   return TRUE;
 }
 // Scan the loaded PE image from the end. The appended payload is the last
@@ -167,21 +170,25 @@ EFI_STATUS EFIAPI AuxOsBootEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *SystemTable)
   if(Aux==NULL)return EFI_COMPROMISED_DATA;
   CONST VOID *Fdt=NULL;
   Status=FindSystemFdt(&Fdt);if(Status!=EFI_SUCCESS)return Status;
+  BOOLEAN Single=H.RamdiskBytes==0&&H.DtbBytes==0;
   CONST UINT8 *Kernel=Aux+H.HeaderBytes;
-  CONST UINT8 *Ramdisk=Aux+H.RamdiskOffset;
-  CONST UINT8 *Dtb=Aux+H.DtbOffset;
+  CONST UINT8 *Ramdisk=Single?NULL:Aux+H.RamdiskOffset;
+  CONST UINT8 *Dtb=Single?(CONST UINT8 *)Fdt:Aux+H.DtbOffset;
   // The packager records each segment's SHA-256 in the appended header.
   // Compare it before touching the reserved kernel window.
   UINT8 Sha[32];
-  if(!Sha256HashAll(Kernel,(UINTN)H.KernelBytes,Sha)||CompareMem(Sha,H.KernelSha,32)||
-     !Sha256HashAll(Ramdisk,(UINTN)H.RamdiskBytes,Sha)||CompareMem(Sha,H.RamdiskSha,32)||
-     !Sha256HashAll(Dtb,(UINTN)H.DtbBytes,Sha)||CompareMem(Sha,H.DtbSha,32))
-    return EFI_SECURITY_VIOLATION;
+  if(!Sha256HashAll(Kernel,(UINTN)H.KernelBytes,Sha)||CompareMem(Sha,H.KernelSha,32))return EFI_SECURITY_VIOLATION;
+  if(Single){
+    if(!Sha256HashAll(Kernel,0,Sha)||CompareMem(Sha,H.RamdiskSha,32)||CompareMem(Sha,H.DtbSha,32))
+      return EFI_SECURITY_VIOLATION;
+  }else if(!Sha256HashAll(Ramdisk,(UINTN)H.RamdiskBytes,Sha)||CompareMem(Sha,H.RamdiskSha,32)||
+     !Sha256HashAll(Dtb,(UINTN)H.DtbBytes,Sha)||CompareMem(Sha,H.DtbSha,32))return EFI_SECURITY_VIOLATION;
   UINT64 Address=RAW_KERNEL+H.KernelOffset;
-  UINTN Capacity=(UINTN)H.DtbBytes+0x10000;
   UINTN FdtBytes=FdtTotalSize(Fdt);
+  if(Single&&(FdtBytes<40||FdtBytes>RAW_DTB_MAX-0x10000))return EFI_COMPROMISED_DATA;
+  UINTN Capacity=(Single?FdtBytes:(UINTN)H.DtbBytes)+0x10000;
   if(!Destination(Loaded,Address,H.KernelSpan)||!Destination(Loaded,RAW_DTB,Capacity)||
-     !Destination(Loaded,RAW_INITRD,(UINTN)H.RamdiskBytes)||
+     (!Single&&!Destination(Loaded,RAW_INITRD,(UINTN)H.RamdiskBytes))||
      Overlap(Address,H.KernelSpan,(UINT64)(UINTN)Fdt,FdtBytes)||
      Overlap(RAW_DTB,Capacity,(UINT64)(UINTN)Fdt,FdtBytes)||
      Overlap(RAW_INITRD,H.RamdiskBytes,(UINT64)(UINTN)Fdt,FdtBytes)||
@@ -189,7 +196,7 @@ EFI_STATUS EFIAPI AuxOsBootEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *SystemTable)
      Overlap(RAW_DTB,Capacity,RAW_INITRD,H.RamdiskBytes))return EFI_ACCESS_DENIED;
   CopyMem((VOID *)(UINTN)Address,Kernel,(UINTN)H.KernelBytes);
   if(H.KernelSpan>H.KernelBytes)ZeroMem((VOID *)(UINTN)(Address+H.KernelBytes),(UINTN)(H.KernelSpan-H.KernelBytes));
-  CopyMem((VOID *)(UINTN)RAW_INITRD,Ramdisk,(UINTN)H.RamdiskBytes);
+  if(!Single)CopyMem((VOID *)(UINTN)RAW_INITRD,Ramdisk,(UINTN)H.RamdiskBytes);
   VOID *Tree=(VOID *)(UINTN)RAW_DTB;
   if(FdtOpenInto(Dtb,Tree,(INT32)Capacity))return EFI_COMPROMISED_DATA;
   if(FdtPathOffset(Tree,"/cpus")<0||FdtPathOffset(Tree,"/reserved-memory")<0||
@@ -206,16 +213,20 @@ EFI_STATUS EFIAPI AuxOsBootEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *SystemTable)
   UINTN ExtraLen=AsciiStrnLenS(H.ExtraCmdline,sizeof(H.ExtraCmdline));
   if(CmdLen+ExtraLen>=sizeof(Cmdline))return EFI_COMPROMISED_DATA;
   CopyMem(Cmdline,H.Cmdline,CmdLen);CopyMem(Cmdline+CmdLen,H.ExtraCmdline,ExtraLen);
-  if(FdtSetProp(Tree,Chosen,"linux,initrd-start",&Start,sizeof(Start))||
-     FdtSetProp(Tree,Chosen,"linux,initrd-end",&End,sizeof(End))||
-     FdtSetProp(Tree,Chosen,"bootargs",Cmdline,(INT32)AsciiStrLen(Cmdline)+1))return EFI_COMPROMISED_DATA;
+  if(Single){
+    INT32 StartResult=FdtDelProp(Tree,Chosen,"linux,initrd-start");
+    INT32 EndResult=FdtDelProp(Tree,Chosen,"linux,initrd-end");
+    if((StartResult&&StartResult!=-1)||(EndResult&&EndResult!=-1))return EFI_COMPROMISED_DATA;
+  }else if(FdtSetProp(Tree,Chosen,"linux,initrd-start",&Start,sizeof(Start))||
+     FdtSetProp(Tree,Chosen,"linux,initrd-end",&End,sizeof(End)))return EFI_COMPROMISED_DATA;
+  if(FdtSetProp(Tree,Chosen,"bootargs",Cmdline,(INT32)AsciiStrLen(Cmdline)+1))return EFI_COMPROMISED_DATA;
   STATIC CONST CHAR8 *Drop[]={"kaslr-seed","rng-seed","linux,uefi-system-table","linux,uefi-mmap-start",
     "linux,uefi-mmap-size","linux,uefi-mmap-desc-size","linux,uefi-mmap-desc-ver"};
   for(UINTN I=0;I<ARRAY_SIZE(Drop);++I){INT32 D=FdtDelProp(Tree,Chosen,Drop[I]);if(D&&D!=-1)return EFI_COMPROMISED_DATA;}
   if(FdtPack(Tree))return EFI_COMPROMISED_DATA;
   WriteBackInvalidateDataCacheRange((VOID *)(UINTN)Address,(UINTN)H.KernelSpan);
   WriteBackInvalidateDataCacheRange(Tree,Capacity);
-  WriteBackInvalidateDataCacheRange((VOID *)(UINTN)RAW_INITRD,(UINTN)H.RamdiskBytes);
+  if(!Single)WriteBackInvalidateDataCacheRange((VOID *)(UINTN)RAW_INITRD,(UINTN)H.RamdiskBytes);
   // CoreExitBootServices retires the product owners and validates this image
   // natively before terminating the map. Calling the library here as well
   // would notify the provider twice and its second BeforeExit is refused.

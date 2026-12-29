@@ -1,6 +1,6 @@
 #!/system/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-# Convert a user-selected auxos.img into the ESP AuxOsBoot.efi. The WebUI
+# Convert a user-selected AuxOS APK or AuxOS boot image into the ESP AuxOsBoot.efi. The WebUI
 # supplies only the selected file name as UTF-8 hex and its byte length.
 set -eu
 MODDIR=${0%/*}
@@ -57,7 +57,7 @@ cleanup() { [ "$mounted" = false ] || umount "$mnt" 2>/dev/null || true; rm -rf 
 trap cleanup EXIT
 out="$tmp/AuxOsBoot.efi"
 result=$("$tool" generate "$image" "$template" "$out") || {
-  echo 'AuxOS EFI 生成失败，请确认镜像是 Android boot v0。' >&2; exit 1;
+  echo 'AuxOS EFI 生成失败，请确认文件是 AuxOS APK 或 Android boot v0 镜像。' >&2; exit 1;
 }
 esp=$(piano_find_esp) || { echo '未找到 SunUEFI ESP 分区，请先创建或安装启动镜像。' >&2; exit 1; }
 mount -t vfat -o rw,nosuid,nodev,uid=0,gid=0,fmask=0077,dmask=0077 \

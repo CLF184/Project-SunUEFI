@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Append an AuxiliaryOS boot image to the AuxOsBoot EFI loader.
+"""Build AuxOsBoot.efi from an AuxiliaryOS APK or legacy boot v0 image.
 
-The resulting single .efi contains the loader and the SUNUEFI-AUXv1 payload.
-The product build does not run this step; the tablet generates the file from
-the image the user selects in the WebUI. This tool is the PC equivalent.
+An APK already contains a self-contained AArch64 UEFI kernel PE and is written
+directly as AuxOsBoot.efi. A legacy boot image is appended to the loader.
+The tablet performs the same conversion in the WebUI. This tool is the PC equivalent.
 """
 import argparse
 import hashlib
@@ -85,7 +85,7 @@ def append_payload(template, payload):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('source', type=Path, help='AuxiliaryOS Android boot v0 image')
+    parser.add_argument('source', type=Path, help='AuxiliaryOS release APK or Android boot v0 image')
     parser.add_argument('-o', '--output', type=Path, required=True, help='Output AuxOsBoot.efi')
     parser.add_argument('--template', type=Path, default=DEFAULT_TEMPLATE,
                         help='AuxOsBootTemplate.efi built by ./build.sh uefi')
@@ -104,8 +104,12 @@ def main():
         record['source'] = str(args.source)
     if not payload or len(payload) > 64 * 1024 * 1024:
         raise SystemExit('AuxOS payload size is invalid')
-    template = args.template.read_bytes()
-    result, layout = append_payload(template, payload)
+    if record.get('direct_efi'):
+        result = payload
+        layout = {'payload_offset': 0, 'payload_bytes': len(payload), 'image_bytes': len(payload)}
+    else:
+        template = args.template.read_bytes()
+        result, layout = append_payload(template, payload)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_bytes(result)
     print(json.dumps({
@@ -114,6 +118,7 @@ def main():
         'sha256': hashlib.sha256(result).hexdigest(),
         'payload_sha256': hashlib.sha256(payload).hexdigest(),
         'source_sha256': record.get('source_sha256'),
+        'direct_efi': bool(record.get('direct_efi')),
         'layout': layout,
     }, indent=2))
 
