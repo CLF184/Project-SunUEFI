@@ -63,8 +63,16 @@ STATIC INT32 FindMemory(CONST VOID *Fdt){
 }
 // AuxOS ships a placeholder memory node. Keep its device/reserved-memory
 // topology and replace only the memory reg property with the validated map.
+// Keep the original DTB as fallback. Only use space in the same RAM bank
+// as the kernel, entirely below the original DTB and initrd windows.
+STATIC UINT64 TailDtb(UINT64 Kernel,UINT64 Span,UINT64 BankEnd,UINTN Capacity){
+  if(Kernel<RAW_KERNEL||Kernel>=RAW_DTB||Span>RAW_DTB-Kernel)return RAW_DTB;
+  UINT64 Tail=ALIGN_VALUE(Kernel+Span,4096);
+  if(Tail>=BankEnd||Capacity>BankEnd-Tail||Capacity>RAW_DTB-Tail)return RAW_DTB;
+  return Tail;
+}
 STATIC EFI_STATUS AuxMemory(CONST VOID *Fdt,VOID *Tree,UINT64 Kernel,UINT64 KernelBytes,
-  UINTN DtbBytes,UINT64 InitrdBytes){
+  UINTN DtbBytes,UINT64 InitrdBytes,UINT64 *DtbAddress){
   CONST VOID *Trees[]={Fdt,Tree};
   for(UINTN I=0;I<ARRAY_SIZE(Trees);++I){
     INT32 Bytes;
@@ -85,6 +93,8 @@ STATIC EFI_STATUS AuxMemory(CONST VOID *Fdt,VOID *Tree,UINT64 Kernel,UINT64 Kern
     UINT64 Base=SwapBytes64(ReadUnaligned64((CONST UINT64 *)(Reg+Offset)));
     UINT64 Length=SwapBytes64(ReadUnaligned64((CONST UINT64 *)(Reg+Offset+8)));
     if(Length>MAX_UINT64-Base)return EFI_COMPROMISED_DATA;
+    if(Kernel>=Base&&Kernel<Base+Length)
+      *DtbAddress=TailDtb(Kernel,KernelBytes,Base+Length,DtbBytes);
     for(UINTN I=0;I<ARRAY_SIZE(Starts);++I){
       if(Sizes[I]&&Starts[I]>=Base&&Starts[I]-Base<Length&&Sizes[I]<=Length-(Starts[I]-Base))Covered|=(UINTN)1<<I;
     }
@@ -273,8 +283,12 @@ EFI_STATUS EFIAPI AuxOsBootEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *SystemTable)
   if(FdtOpenInto(Dtb,Tree,(INT32)Capacity))return EFI_COMPROMISED_DATA;
   if(FdtPathOffset(Tree,"/cpus")<0||FdtPathOffset(Tree,"/reserved-memory")<0||
      FdtPathOffset(Tree,"/__fixups__")>=0)return EFI_COMPROMISED_DATA;
-  Status=AuxMemory(Fdt,Tree,Address,H.KernelSpan,Capacity,H.RamdiskBytes);
+  UINT64 DtbAddress=RAW_DTB;
+  Status=AuxMemory(Fdt,Tree,Address,H.KernelSpan,Capacity,H.RamdiskBytes,&DtbAddress);
   if(Status!=EFI_SUCCESS)return Status;
+  if(DtbAddress!=RAW_DTB&&(!Destination(Loaded,DtbAddress,Capacity)||
+     Overlap(DtbAddress,Capacity,(UINTN)Fdt,FdtBytes)||
+     ReadUnaligned64((CONST UINT64 *)(Kernel+16))!=H.KernelSpan))DtbAddress=RAW_DTB;
   Status=PianoPanelSelectDtb(Tree,Capacity);if(Status!=EFI_SUCCESS)return Status;
   (VOID)PianoProductBootObjectsReemit(BootAlive);
   Status=PianoProductBootObjectsApplyGunyah(Tree,Capacity);if(Status!=EFI_SUCCESS)return Status;
@@ -285,9 +299,10 @@ EFI_STATUS EFIAPI AuxOsBootEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *SystemTable)
   UINTN ExtraLen=AsciiStrnLenS(H.ExtraCmdline,sizeof(H.ExtraCmdline));
   if(CmdLen+ExtraLen>=sizeof(Cmdline))return EFI_COMPROMISED_DATA;
   CopyMem(Cmdline,H.Cmdline,CmdLen);CopyMem(Cmdline+CmdLen,H.ExtraCmdline,ExtraLen);
-  STATIC CONST CHAR8 Probe[]=" sun_smmu=X00-00000000";
+  STATIC CONST CHAR8 Probe[]=" sun_dtb=0 sun_smmu=X00-00000000";
   BOOLEAN TraceFits=CmdLen+ExtraLen+sizeof(Probe)<=sizeof(Cmdline);
   if(TraceFits)CopyMem(Cmdline+CmdLen+ExtraLen,Probe,sizeof(Probe));
+  if(TraceFits&&DtbAddress!=RAW_DTB)Cmdline[CmdLen+ExtraLen+9]='1';
   if(!H.RamdiskBytes){
     INT32 StartResult=FdtDelProp(Tree,Chosen,"linux,initrd-start");
     INT32 EndResult=FdtDelProp(Tree,Chosen,"linux,initrd-end");
@@ -299,6 +314,11 @@ EFI_STATUS EFIAPI AuxOsBootEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *SystemTable)
     "linux,uefi-mmap-size","linux,uefi-mmap-desc-size","linux,uefi-mmap-desc-ver"};
   for(UINTN I=0;I<ARRAY_SIZE(Drop);++I){INT32 D=FdtDelProp(Tree,Chosen,Drop[I]);if(D&&D!=-1)return EFI_COMPROMISED_DATA;}
   if(FdtPack(Tree))return EFI_COMPROMISED_DATA;
+  if(DtbAddress!=RAW_DTB){
+    UINTN Packed=FdtTotalSize(Tree);
+    if(Packed>Capacity)return EFI_COMPROMISED_DATA;
+    Tree=CopyMem((VOID *)(UINTN)DtbAddress,Tree,Packed);
+  }
   CHAR8 *Trace=NULL;
   if(TraceFits){
     INT32 Bytes=0;
@@ -336,6 +356,6 @@ EFI_STATUS EFIAPI AuxOsBootEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *SystemTable)
   if(Status!=EFI_SUCCESS)return Status;
   PianoAuxRestoreStreams((volatile UINT32 *)(UINTN)0x15000000U,Trace);
   if(Trace)WriteBackInvalidateDataCacheRange(Trace,12);
-  RawEnter(RAW_DTB,Address);
+  RawEnter(DtbAddress,Address);
   return EFI_ABORTED;
 }
