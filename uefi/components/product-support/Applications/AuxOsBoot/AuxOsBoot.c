@@ -61,8 +61,108 @@ STATIC INT32 FindMemory(CONST VOID *Fdt){
   }
   return -1;
 }
-// AuxOS ships a placeholder memory node. Keep its device/reserved-memory
-// topology and replace only the memory reg property with the validated map.
+// AXUM v2: any RAM page omitted from this bitmap is unusable to AuxOS.
+typedef struct { UINT64 Start,End; } AUX_BANK;
+
+STATIC BOOLEAN AuxPageFree(CONST VOID *Tree,UINT64 Page,UINT64 Size){
+  INTN Count=FdtGetNumberOfReserveMapEntries(Tree);
+  if(Count<0)return FALSE;
+  for(INTN I=0;I<Count;++I){
+    UINT64 A,N;
+    if(FdtGetReserveMapEntry(Tree,I,&A,&N)||Overlap(Page,Size,A,N))return FALSE;
+  }
+  INT32 Root=FdtPathOffset(Tree,"/reserved-memory"),Len,Node;
+  if(Root<0)return FALSE;
+  CONST UINT32 *Ac=FdtGetProp(Tree,Root,"#address-cells",&Len);
+  if(!Ac||Len!=4||SwapBytes32(*Ac)!=2)return FALSE;
+  CONST UINT32 *Sc=FdtGetProp(Tree,Root,"#size-cells",&Len);
+  if(!Sc||Len!=4||SwapBytes32(*Sc)!=2)return FALSE;
+  for(Node=FdtFirstSubnode(Tree,Root);Node>=0;Node=FdtNextSubnode(Tree,Node)){
+    CONST UINT8 *Reg=FdtGetProp(Tree,Node,"reg",&Len);
+    if(!Reg){if(Len!=-1)return FALSE;continue;}
+    if(Len<0||Len%16)return FALSE;
+    for(INT32 I=0;I<Len;I+=16){
+      UINT64 A=SwapBytes64(ReadUnaligned64((CONST UINT64 *)(Reg+I)));
+      UINT64 N=SwapBytes64(ReadUnaligned64((CONST UINT64 *)(Reg+I+8)));
+      if(Overlap(Page,Size,A,N))return FALSE;
+    }
+  }
+  return Node==-1;
+}
+
+STATIC UINT8 *AuxBitmap(CONST UINT8 *Reg,INT32 Len,UINT64 Tail,UINTN Capacity,UINTN *Bytes){
+  AUX_BANK Banks[64];
+  UINTN Count=0;
+  BOOLEAN PageInRam=FALSE,TailInRam=FALSE;
+  if(!Reg||Len<=0||Len%16)return NULL;
+  for(INT32 I=0;I<Len;I+=16){
+    UINT64 A=SwapBytes64(ReadUnaligned64((CONST UINT64 *)(Reg+I)));
+    UINT64 N=SwapBytes64(ReadUnaligned64((CONST UINT64 *)(Reg+I+8)));
+    if(!N)continue;
+    if(Count==64||N>MAX_UINT64-A||A+N>MAX_UINT64-4095)return NULL;
+    if(A<=RAW_DTB&&A+N>=RAW_DTB+4096)PageInRam=TRUE;
+    if(A<=Tail&&A+N>=Tail+Capacity)TailInRam=TRUE;
+    UINTN J=Count++;
+    while(J&&Banks[J-1].Start>A){Banks[J]=Banks[J-1];--J;}
+    Banks[J].Start=A&~4095ULL;
+    Banks[J].End=ALIGN_VALUE(A+N,4096);
+  }
+  if(!PageInRam||!TailInRam)return NULL;
+  UINTN Runs=0;
+  for(UINTN I=0;I<Count;++I){
+    if(Runs&&Banks[I].Start<=Banks[Runs-1].End){
+      if(Banks[I].End>Banks[Runs-1].End)Banks[Runs-1].End=Banks[I].End;
+    }else Banks[Runs++]=Banks[I];
+  }
+  UINT64 Pages=0,Bit=MAX_UINT64;
+  for(UINTN I=0;I<Runs;++I){
+    if(Banks[I].Start<=RAW_DTB&&RAW_DTB<Banks[I].End)
+      Bit=Pages+(RAW_DTB-Banks[I].Start)/4096;
+    Pages+=(Banks[I].End-Banks[I].Start)/4096;
+  }
+  if(Bit>=Pages||Pages>8ULL*Capacity)return NULL;
+  *Bytes=24+16*Runs+(UINTN)((Pages+7)/8);
+  if(*Bytes>Capacity)return NULL;
+  UINT8 *Data=AllocateZeroPool(*Bytes);
+  if(!Data)return NULL;
+  UINT32 *Header=(UINT32 *)Data;
+  Header[0]=SwapBytes32(0x4158554D);Header[1]=SwapBytes32(2);
+  Header[2]=SwapBytes32(4096);Header[3]=SwapBytes32((UINT32)Runs);
+  UINT64 *Table=(UINT64 *)(Data+24);
+  for(UINTN I=0;I<Runs;++I){
+    Table[2*I]=SwapBytes64(Banks[I].Start);
+    Table[2*I+1]=SwapBytes64((Banks[I].End-Banks[I].Start)/4096);
+  }
+  Data[24+16*Runs+Bit/8]=(UINT8)(1U<<(Bit%8));
+  UINT32 Crc;
+  if(gBS->CalculateCrc32(Data,*Bytes,&Crc)!=EFI_SUCCESS){FreePool(Data);return NULL;}
+  Header[4]=SwapBytes32(Crc);
+  return Data;
+}
+
+// Build the candidate at the validated tail. The packed B tree stays intact
+// until success. Only the old staging page is withheld from the next kernel.
+STATIC BOOLEAN AuxTryBitmap(CONST VOID *Tree,VOID *Tail,UINTN Capacity,UINTN Flag){
+  INT32 Chosen=FdtPathOffset(Tree,"/chosen"),Len;
+  if(Chosen<0||FdtGetProp(Tree,Chosen,"auxiliaryos,kexec-handover",&Len)||Len!=-1||
+     FdtGetProp(Tree,Chosen,"auxiliaryos,unusable-memory",&Len)||Len!=-1||
+     !AuxPageFree(Tree,RAW_DTB,4096)||!AuxPageFree(Tree,(UINTN)Tail,Capacity))return FALSE;
+  INT32 Memory=FindMemory(Tree);
+  if(Memory<0)return FALSE;
+  CONST UINT8 *Reg=FdtGetProp(Tree,Memory,"reg",&Len);
+  UINTN Bytes=0;
+  UINT8 *Data=AuxBitmap(Reg,Len,(UINTN)Tail,Capacity,&Bytes);
+  if(!Data)return FALSE;
+  BOOLEAN Ok=FdtOpenInto(Tree,Tail,(INT32)Capacity)==0&&
+    FdtSetProp(Tail,Chosen,"auxiliaryos,unusable-memory",Data,(INT32)Bytes)==0&&FdtPack(Tail)==0;
+  FreePool(Data);
+  if(!Ok)return FALSE;
+  CHAR8 *Args=(CHAR8 *)FdtGetProp(Tail,Chosen,"bootargs",&Len);
+  if(!Args||Len<=0||Flag>=(UINTN)Len||Args[Flag]!='0')return FALSE;
+  Args[Flag]='1';
+  return TRUE;
+}
+
 // Keep the original DTB as fallback. Only use space in the same RAM bank
 // as the kernel, entirely below the original DTB and initrd windows.
 STATIC UINT64 TailDtb(UINT64 Kernel,UINT64 Span,UINT64 BankEnd,UINTN Capacity){
@@ -299,7 +399,7 @@ EFI_STATUS EFIAPI AuxOsBootEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *SystemTable)
   UINTN ExtraLen=AsciiStrnLenS(H.ExtraCmdline,sizeof(H.ExtraCmdline));
   if(CmdLen+ExtraLen>=sizeof(Cmdline))return EFI_COMPROMISED_DATA;
   CopyMem(Cmdline,H.Cmdline,CmdLen);CopyMem(Cmdline+CmdLen,H.ExtraCmdline,ExtraLen);
-  STATIC CONST CHAR8 Probe[]=" sun_dtb=0 sun_smmu=X00-00000000";
+  STATIC CONST CHAR8 Probe[]=" sun_dtb=0 sun_um=0 sun_smmu=X00-00000000";
   BOOLEAN TraceFits=CmdLen+ExtraLen+sizeof(Probe)<=sizeof(Cmdline);
   if(TraceFits)CopyMem(Cmdline+CmdLen+ExtraLen,Probe,sizeof(Probe));
   if(TraceFits&&DtbAddress!=RAW_DTB)Cmdline[CmdLen+ExtraLen+9]='1';
@@ -317,7 +417,14 @@ EFI_STATUS EFIAPI AuxOsBootEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *SystemTable)
   if(DtbAddress!=RAW_DTB){
     UINTN Packed=FdtTotalSize(Tree);
     if(Packed>Capacity)return EFI_COMPROMISED_DATA;
-    Tree=CopyMem((VOID *)(UINTN)DtbAddress,Tree,Packed);
+    VOID *Tail=(VOID *)(UINTN)DtbAddress;
+    UINTN Room=MIN(RAW_DTB_MAX,RAW_DTB-DtbAddress);
+    if(TraceFits&&Destination(Loaded,DtbAddress,Room)&&
+       !Overlap(DtbAddress,Room,(UINTN)Fdt,FdtBytes)&&
+       AuxTryBitmap(Tree,Tail,Room,CmdLen+ExtraLen+18)){
+      Tree=Tail;
+      Capacity=FdtTotalSize(Tree);
+    }else Tree=CopyMem(Tail,Tree,Packed);
   }
   CHAR8 *Trace=NULL;
   if(TraceFits){

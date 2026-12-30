@@ -1,5 +1,13 @@
 # D 方案执行手册（Claude Code）
 
+## 当前进度
+
+本分支已实现 D。接手时先验证现有代码，避免重复实施。模块安装重启后须通过 WebUI 重新导入原版 AuxOS。平板尚未试启动。B 回退包见 [B 预发布](https://github.com/CLF184/Project-SunUEFI/releases/tag/windows-auxos-v1.0.0-efi-smmu)。
+
+- 只在 B 已选贴尾地址且参数有空间时尝试 D。用最终目标区构建新树，原树在固定暂存区保持不变。唯一标记页为旧暂存区首个 4 KiB 页 0xb0000000。D 构建失败则复制原树，保留 B 的地址决定。命令行空间不够时不追加诊断参数。
+- 离线构建使用 bash build.sh uefi。测试依赖 cc、libfdt 和 zlib 开发库，设置 PIANO_DTB 为原始 Piano DTB 文件路径后运行 python3 -m unittest tests.unit.test_auxos_bitmap tests.unit.test_auxos_tail_dtb tests.unit.test_package_auxos_boot。本次 15 项通过，含真实 DTB 样本，不能替代平板启动验证。
+- D ZIP 仅变更 B 的 EFI 模板。QEMU 运行 ARM64 转换器后，生成的 EFI 为 43926016 字节，去除各自模板后的载荷与 B 逐字节相同。D ZIP 的 SHA-256 为 1d210aba2a4ca0176db6c7cefdcc094dd2540f3d4701b5e4f3ae8bd79fc11995。
+
 ## 目标和边界
 
 基线为 B 的 c2c951f571555b969b162a8e8fba554e31b9b28e。仅在 windows-auxos-v1.0.0-dtb-unusable 分支改 SunUEFI。保留 B 的动态 DTB、SMMU、USB、Gunyah 和 WebUI 手动安装流程。不要改 AuxOS 内核、Windows、BOOT 内嵌策略或设备文件。无设备写入授权。不得提交本地日志、密钥、镜像、构建产物。发布由主执行者处理。
