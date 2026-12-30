@@ -52,7 +52,7 @@
 
 ## 5. 启动 Windows（可选）
 
-在 **启动** 页选择 **Windows**，依次点 **保存** 和 **重启**。默认直接使用产品 BOOT 内嵌的 AuxOS。需要安装其他版本的 AuxOS 时，在 **维护** 页选择本地 AuxOS APK 或 `auxos.img`，点 **选择 AuxOS APK 或 img 并安装**；安装成功后 Windows 路线会优先使用该版本。以后开机进入 AuxOS；在开机选择页仍可临时选 Android 或 UEFI。
+先在 **维护** 页选择本地 AuxOS APK 或 `auxos.img`，点 **选择 AuxOS APK 或 img 并安装**，等待写入 ESP。然后回到 **启动** 页选择 **Windows**，依次点 **保存** 和 **重启**。以后开机直接进入 AuxOS；在开机选择页仍可临时选 Android 或 UEFI。
 
 ## 怎样确认安装成功
 

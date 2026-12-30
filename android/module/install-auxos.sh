@@ -4,32 +4,18 @@
 # supplies only the selected file name as UTF-8 hex and its byte length.
 set -eu
 MODDIR=${0%/*}
-ui_print() { echo "$*" >&2; }
 . "$MODDIR/common.sh"
-if [ "${1:-}" = --module-image ]; then
-  image="$MODDIR/auxos/AuxiliaryOS.img"
-  [ -f "$image" ] || exit 1
-  log=/dev/null
-else
 name_hex=${1:-}
 bytes=${2:-}
 case "$name_hex" in ''|*[!0-9a-f]*) echo '所选文件名无效。' >&2; exit 2 ;; esac
 case "$bytes" in ''|*[!0-9]*) echo '所选镜像容量无效。' >&2; exit 2 ;; esac
 [ "${#name_hex}" -le 510 ] || { echo '所选文件名过长。' >&2; exit 2; }
-fi
 [ "$(id -u)" = 0 ] || { echo '需要 Root 权限。' >&2; exit 1; }
 [ "$(getprop ro.product.device)" = piano ] || { echo '此工具只支持小米平板 8 Pro。' >&2; exit 1; }
-piano_current_identity
 tool="$MODDIR/bin/piano-auxos-efi"
 template="$MODDIR/auxos/AuxOsBootTemplate.efi"
-repack="$MODDIR/bin/piano-boot-repack"
-policy="$MODDIR/policy.json"
-state="$MODDIR/install-state.json"
 [ -x "$tool" ] || { echo 'AuxOS 转换组件未安装，请更新模块。' >&2; exit 1; }
 [ -f "$template" ] || { echo 'AuxOS 模板缺失，请更新模块。' >&2; exit 1; }
-[ -x "$repack" ] || { echo '引导写入组件未安装，请更新模块。' >&2; exit 1; }
-[ -f "$policy" ] && [ -f "$state" ] || { echo '当前引导尚未由本模块安装，无法切换 AuxOS。' >&2; exit 1; }
-if [ "${1:-}" != --module-image ]; then
 if command -v xxd >/dev/null 2>&1; then
   filename=$(printf '%s' "$name_hex" | xxd -r -p) || { echo '文件名解码失败。' >&2; exit 2; }
 elif command -v busybox >/dev/null 2>&1; then
@@ -64,7 +50,6 @@ if [ "$count" != 1 ]; then
   exit 1
 fi
 image=$matches
-fi
 tmp=$(mktemp -d "$MODDIR/.auxos.XXXXXX") || exit 1
 mnt=$(mktemp -d "$MODDIR/.esp.XXXXXX") || { rm -rf "$tmp"; exit 1; }
 mounted=false
@@ -123,12 +108,4 @@ cp "$out" "$dest.tmp" && cmp -s "$out" "$dest.tmp" && mv -f "$dest.tmp" "$dest" 
 sync
 umount "$mnt" || { echo '卸载 ESP 失败。' >&2; exit 1; }
 mounted=false
-if ! active=$("$repack" request --auxos installed --boot-device "$bootdev" --active-slot "$slot" \
-    --rom-fingerprint "$rom_fingerprint" --boot-fingerprint "$boot_fingerprint" \
-    --policy "$policy" --installed-state "$state" --execute 2>&1); then
-  printf '%s\n' "$active" >&2
-  echo 'AuxOS 文件已写入 ESP，但未切换到已安装版本；当前仍使用 BOOT 内置 AuxOS。' >&2
-  exit 1
-fi
-printf '%s\n' "$active" >> "$log" 2>/dev/null || true
 printf '%s\n' "$result"

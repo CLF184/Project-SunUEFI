@@ -80,9 +80,6 @@ STATIC PIANO_UFS_PRODUCT_VOLUME mProductVolume;
 STATIC PIANO_PRODUCT_DISPLAY_STARTUP_REPORT mDisplayStartup;
 STATIC PIANO_SMMU_RETIRED_USB_PROOF mStartupUsbProof;
 STATIC UINT32 mStartupTarget;
-STATIC CONST VOID *mEmbeddedAuxOs;
-STATIC UINTN mEmbeddedAuxOsBytes;
-STATIC UINT8 mEmbeddedAuxOsSha256[32];
 STATIC EFI_HANDLE mEspHandle;
 STATIC PIANO_FV_APPLICATION mWindowsApplication;
 STATIC volatile BOOLEAN mBootLogExited;
@@ -271,12 +268,17 @@ STATIC EFI_STATUS InitUfs(CONST VOID *Fdt) {
   mUfsAttempted=TRUE;mUfsStatus=PianoUfsReadOnlyDmaExperiment(Fdt);
   mUfsStarted=mUfsStatus==EFI_SUCCESS;return mUfsStatus;
 }
-// Select the unique ESP volume that exposes a user-installed AuxOS override.
+// Select the volume that actually exposes the installed AuxOS application.
+// A unique match is required, so a second disk carrying the same path cannot
+// redirect the handoff through a stale or ambiguous handle.
 STATIC EFI_STATUS FindEspHandle(VOID) {
   EFI_HANDLE *Handles=NULL;UINTN Count=0;
   EFI_STATUS Status=gBS->LocateHandleBuffer(ByProtocol,&gEfiSimpleFileSystemProtocolGuid,NULL,&Count,&Handles);
   if(Status!=EFI_SUCCESS)return Status;
   if(Handles==NULL || !Count || Count>128){if(Handles)gBS->FreePool(Handles);return EFI_COMPROMISED_DATA;}
+  // Select the volume that actually exposes the installed AuxOS application.
+  // This is stronger than matching a BlockIo pointer: the firmware may publish
+  // the FAT child with a different BlockIo handle than the product volume.
   EFI_HANDLE Chosen=NULL;
   for(UINTN I=0;I<Count;++I) {
     EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Sfs=NULL;EFI_FILE_PROTOCOL *Root=NULL,*File=NULL;
@@ -396,21 +398,6 @@ STATIC BOOLEAN AuxOsUsbHandoff(VOID) {
 }
 STATIC VOID LateFailStop(VOID *Context,EFI_STATUS Status) {
   (VOID)Context;FailStop(Status);
-}
-STATIC BOOLEAN ValidateEmbeddedExit(EFI_HANDLE Image) {
-  // Windows is handed off before foundation, display, input, UFS or owners.
-  return mStartupTarget==4 && !mUfsAttempted && !mInputStarted &&
-         !mDisplayStartup.Held && !mOwners.Report.Initialized &&
-         PianoRawLinuxEmbeddedPrepared(Image);
-}
-STATIC EFI_STATUS ArmEmbeddedExit(EFI_HANDLE Image) {
-  PIANO_LATE_HANDOFF_ENV Env={.Services=gBS,.SystemTable=gST,.ParentImage=Image,
-    .Owners=&mOwners,.BootServicesAlive=LateServicesAlive,.CheckMemory=PianoProductMemoryCheck,
-    .ValidateMemory=PianoProductMemoryValidate,.FailStop=LateFailStop,.ValidateEmbedded=ValidateEmbeddedExit};
-  EFI_STATUS Status=PianoLateHandoffInitialize(&mLateHandoff,&Env);
-  if(Status==EFI_SUCCESS)Status=PianoLateHandoffArmEmbedded(&mLateHandoff,Image);
-  DEBUG((DEBUG_WARN,"PIANO_AUXOS_EXIT_AUTH status=%r\n",Status));
-  return Status;
 }
 EFI_STATUS PianoProductLateArm(VOID *Context,EFI_HANDLE Image,CONST EFI_LOADED_IMAGE_PROTOCOL *Identity) {
   (VOID)Context;
@@ -539,8 +526,7 @@ STATIC EFI_STATUS ValidateDirectKernel(CONST EFI_LOADED_IMAGE_PROTOCOL *Image){
 STATIC EFI_STATUS ValidateAuxOsEfiImage(VOID *Context,EFI_HANDLE Image,CONST EFI_LOADED_IMAGE_PROTOCOL *Identity){
   // The standalone AuxOS loader is the only child allowed to request the
   // product exit protocol while the early selector target is WINDOWS.
-  if(mStartupTarget!=4 || !PianoProductPayloadBootAuxInstalled() ||
-     !mWindowsApplication.Busy || !mWindowsApplication.StartCalled ||
+  if(mStartupTarget!=4 || !mWindowsApplication.Busy || !mWindowsApplication.StartCalled ||
      mWindowsApplication.StartReturned || mWindowsApplication.EbsObserved || mWindowsApplication.Retained ||
      mWindowsApplication.Image==NULL || Image!=mWindowsApplication.Image ||
      Identity!=(CONST EFI_LOADED_IMAGE_PROTOCOL *)mWindowsApplication.LoadedIdentity || !EfiLoadedValid(Identity) ||
@@ -701,7 +687,7 @@ EFI_STATUS EFIAPI PianoProductCoreEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *Syste
   if(Image==NULL || SystemTable==NULL)return EFI_INVALID_PARAMETER;
   // Use the device tree from the validated BootShim handoff.
   PIANO_PRODUCT_PAYLOAD_VIEW Source={0};CONST VOID *Fdt=NULL;
-  mPayloadStep=L"CORE APPv2";
+  mPayloadStep=L"CORE APP";
   EFI_STATUS Status=PianoProductAcquireSimpleInit(&Source,&Fdt);
   BOOLEAN Dark=FALSE;
   if(Status==EFI_SUCCESS) {
@@ -712,28 +698,10 @@ EFI_STATUS EFIAPI PianoProductCoreEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *Syste
   // Establish the display owner after the validated handoff supplies the theme.
   // Payload failures still receive the light diagnostic page below.
   BootLogStart(Dark);
-  if(Status==EFI_SUCCESS && mStartupTarget==4 && !PianoProductPayloadBootAuxInstalled()) {
-    mPayloadStep=L"CORE AUXOS";
-    CONST UINT8 *Sha=NULL;
-    Status=PianoProductPayloadGetAuxOs(&Source,&mEmbeddedAuxOs,&mEmbeddedAuxOsBytes,&Sha);
-    if(Status==EFI_SUCCESS)CopyMem(mEmbeddedAuxOsSha256,Sha,sizeof(mEmbeddedAuxOsSha256));
-  }
   if(Source.Lease!=NULL){EFI_STATUS Release=PianoProductReleaseSimpleInit(&Source);if(Release!=EFI_SUCCESS)FailStop(Release);}
   if(Status==EFI_SUCCESS && Fdt==NULL)Status=EFI_COMPROMISED_DATA;
   if(Status!=EFI_SUCCESS){
     mBootLogStage="PAYLOAD";FailStop(Status);
-  }
-  if(Status==EFI_SUCCESS && mStartupTarget==4 && !PianoProductPayloadBootAuxInstalled()) {
-    if(mEmbeddedAuxOs==NULL || !mEmbeddedAuxOsBytes){mBootLogStage="PAYLOAD";FailStop(EFI_COMPROMISED_DATA);}
-    BootLogStage("PAYLOAD",EFI_SUCCESS);
-    (VOID)PianoProductBootLogMessage(L"正在启动 AuxOS",L"正在校验内嵌载荷",EFI_SUCCESS,FALSE);
-    mHandoffStage="windows-auxos";
-    mHandoffFailure=L"AuxOS 交接失败";
-    (VOID)PianoProductBootObjectsReemit(BootLogAlive);
-    if(!BootLogAlive())FailStop(EFI_ABORTED);
-    Status=PianoRawLinuxBootEmbeddedAuxOs(Image,SystemTable,Fdt,mEmbeddedAuxOs,mEmbeddedAuxOsBytes,
-      mEmbeddedAuxOsSha256,ArmEmbeddedExit);
-    mBootLogStage="WINDOWS";FailStop(Status);
   }
   BootLogStage("PAYLOAD",Status);
   if(Status!=EFI_SUCCESS){BootLogReturned();return Status;}
@@ -804,12 +772,12 @@ EFI_STATUS EFIAPI PianoProductCoreEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *Syste
     if(Status!=EFI_SUCCESS)FailStop(Status);
     DEBUG((DEBUG_WARN,"PIANO_PRODUCT_STORAGE_FAT_PUBLISHED writable=1 container_headers_excluded=1 nv_slots_private=1\n"));
   } else if(Status!=EFI_NOT_FOUND)FailStop(Status);
-  if(mStartupTarget==4 && PianoProductPayloadBootAuxInstalled()) {
+  if(mStartupTarget==4) {
     mHandoffStage="windows-auxos";
-    mHandoffFailure=L"ESP 上已安装的 AuxOS 应用不可用";
+    mHandoffFailure=L"ESP 上的 AuxOS 应用不可用";
     Status=FindEspHandle();
     if(Status!=EFI_SUCCESS){mBootLogStage="WINDOWS";FailStop(Status);}
-    (VOID)PianoProductBootLogMessage(L"正在启动 AuxOS",L"等待已安装的 ESP 应用",EFI_SUCCESS,FALSE);
+    (VOID)PianoProductBootLogMessage(L"正在启动 AuxOS",L"等待 ESP 上的应用",EFI_SUCCESS,FALSE);
   }
   mBootLogStage="UFS";
   Status=PianoNvFileStart();

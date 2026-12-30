@@ -10,13 +10,12 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 from analyze_capture import parse_fdt
 from build_auxos_efi import append_payload, set_extra_cmdline
-from package_auxos_boot import AUX_HEADER, MAX_DTB, MAX_RAMDISK, PAGE, compact, compact_embedded
+from package_auxos_boot import AUX_HEADER, MAX_DTB, MAX_RAMDISK, PAGE, compact
 
 
 def image(ramdisk_size=4090, dtb_size=64, kernel_size=4096):
@@ -208,30 +207,6 @@ class AuxiliaryOsPackagingTests(unittest.TestCase):
         self.assertEqual(payload[264:].split(b"\0", 1)[0],
                          b'console=ttyMSM0 panic_on_warn=1 label="USB  panic=3 mode" '
                          b'usb_gadget_functions=adb panic=0 reboot_timeout=0')
-
-    def test_boot_embedded_payload_uses_lzma_and_keeps_original_cmdline(self):
-        source, kernel, ramdisk, dtb = image()
-        packed = b"LZMA-TEST-PAYLOAD" * 16
-        def run(command, **kwargs):
-            self.assertEqual(command[1:3], ["-e", "-o"])
-            Path(command[3]).write_bytes(packed)
-            return subprocess.CompletedProcess(command, 0, stderr=b"")
-        with tempfile.TemporaryDirectory(prefix="auxos-embedded-") as temporary:
-            path = Path(temporary) / "source.img"
-            path.write_bytes(source)
-            with mock.patch("package_auxos_boot.subprocess.run", side_effect=run):
-                payload, record = compact_embedded(path, Path("fake-lzma"))
-        version, header, kernel_bytes, packed_bytes, ramdisk_offset, ramdisk_bytes, \
-            dtb_offset, dtb_bytes, kernel_offset, kernel_span, _, _, _, page = \
-            struct.unpack_from("<IIQQQQQQQQIIII", payload, 16)
-        self.assertEqual((version, header, page), (1, AUX_HEADER, PAGE))
-        self.assertEqual((kernel_bytes, packed_bytes), (len(kernel), len(packed)))
-        self.assertEqual((kernel_offset, kernel_span), (0, len(kernel)))
-        self.assertEqual((ramdisk_offset, ramdisk_bytes), (record["ramdisk_offset"], len(ramdisk)))
-        self.assertEqual((dtb_offset, dtb_bytes), (record["dtb_offset"], len(dtb)))
-        self.assertEqual(payload[136:168], hashlib.sha256(packed).digest())
-        self.assertEqual(payload[AUX_HEADER:AUX_HEADER + len(packed)], packed)
-        self.assertEqual(payload[264:].split(b"\0", 1)[0], b"console=ttyMSM0")
 
     def test_append_payload_keeps_section_mapped(self):
         source, _, _, _ = image()

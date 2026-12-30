@@ -54,14 +54,13 @@ class ProductBuilderTests(unittest.TestCase):
         self.assertIn('#define EARLY_DIR EARLY_ROOT "/storage"',early)
         self.assertNotIn('/mnt/vendor/persist/sunuefi',early)
 
-    def test_auxos_image_is_embedded_during_build(self):
-        self.assertEqual(product.AUX_OS_IMAGE,'vendor/auxos/AuxiliaryOS.img')
-        self.assertTrue((ROOT/product.AUX_OS_IMAGE).is_file())
+    def test_auxos_image_is_not_embedded_during_build(self):
         source=(ROOT/'tools/prepare_product.py').read_text()
-        self.assertIn('compact_auxos(aux_source,compressor)',source)
-        self.assertIn("b'SUNUEFI-APPv2",source)
+        self.assertNotIn('AUX_OS_IMAGE',source)
+        self.assertNotIn('compact_auxos',source)
+        self.assertNotIn("b'SUNUEFI-APPv2",source)
         release=(ROOT/'tools/package/release.py').read_text()
-        self.assertNotIn('AuxOsBoot.efi',release)
+        self.assertNotIn('build_auxos_efi.py',release)
 
     def test_product_bds_actual_source_has_logo_single_core_and_no_reboot_timer(self):
         source=(ROOT/'uefi/components/product-support/Library/ProductBootManagerLib/ProductBootManagerLib.c').read_text()

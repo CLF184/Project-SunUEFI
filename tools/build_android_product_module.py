@@ -12,7 +12,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import struct
 import subprocess
 import zipfile
 
@@ -206,23 +205,6 @@ def build(args):
         for name in ('fd.bin', 'app.bin', 'shim.bin'):
             if archive.read('payload/' + name) != payloads[name]:
                 raise ValueError('Module differs from the built UEFI product: ' + name)
-    if args.auxos_variants:
-        app = payloads['app.bin']
-        offset, size = struct.unpack_from('<QQ', app, 64)
-        if (not app.startswith(b'SUNUEFI-APPv2') or size < 4096 or offset + size > len(app)
-                or app[offset+232:offset+264].hex() != sha(args.auxos_variants)):
-            raise ValueError('The ESP image must match the BOOT embedded source')
-        for route in ('BOOT', 'ESP'):
-            variant = output.with_name(output.stem + '-' + route + '.zip')
-            shutil.copyfile(pending_zip, variant)
-            with zipfile.ZipFile(variant, 'a', zipfile.ZIP_DEFLATED) as archive:
-                if route == 'ESP':
-                    archive.write(args.auxos_variants, 'auxos/AuxiliaryOS.img')
-                else:
-                    archive.writestr('auxos/use-bundled', b'1\\n')
-            with zipfile.ZipFile(variant) as archive:
-                if archive.testzip() is not None:
-                    raise ValueError('AuxOS variant ZIP readback failed')
     pending_zip.replace(output)
     result['zip'] = str(output)
     result.update({'artifact_kind': 'android-product-module', 'generic_core': True, 'zip_sha256': sha(output),
@@ -239,7 +221,6 @@ def build(args):
 
 def parser():
     result = argparse.ArgumentParser(description=__doc__)
-    result.add_argument('--auxos-variants', type=Path, help='Also package BOOT and ESP installers from the embedded boot image')
     result.add_argument('--product', type=Path, default=ROOT / 'artifacts/product')
     result.add_argument('--work', type=Path, default=ROOT / 'build/android-product-module')
     result.add_argument('--output', type=Path, default=ROOT / 'artifacts/android')

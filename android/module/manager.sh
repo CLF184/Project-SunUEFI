@@ -269,6 +269,14 @@ case "$operation" in
    fi
    exit 2
   }
+  [ "$target" != windows ] || piano_auxos_available || {
+   if [ "$?" -eq 1 ]; then
+    echo '未找到 ESP 上的 Windows 启动应用，请先在维护页安装 AuxOS。' >&2
+   else
+    echo '暂时无法读取 SunUEFI ESP，请检查存储状态后再试。' >&2
+   fi
+   exit 2
+  }
   "$repack" request --target "$target" --boot-device "$bootdev" --active-slot "$slot" \
    --rom-fingerprint "$rom_fingerprint" --boot-fingerprint "$boot_fingerprint" \
    --policy "$policy" --installed-state "$state" --execute

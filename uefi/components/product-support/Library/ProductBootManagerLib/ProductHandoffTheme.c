@@ -16,7 +16,6 @@ BOOLEAN PianoProductHandoffThemeIsDark(CONST VOID *Record) {
   if (Bytes == NULL) return FALSE;
   for (UINTN Index = 0; Index < ARRAY_SIZE(Magic); ++Index)
     if (Bytes[Index] != Magic[Index]) return FALSE;
-  return ((Le32(Bytes + 16) == 3 && Le32(Bytes + 20) == 72) ||
-          (Le32(Bytes + 16) == 4 && Le32(Bytes + 20) == 80)) &&
+  return Le32(Bytes + 16) == 3 && Le32(Bytes + 20) == 72 &&
          Le64(Bytes + 64) == 1;
 }

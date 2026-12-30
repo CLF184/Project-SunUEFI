@@ -5,7 +5,7 @@
 #include <string.h>
 
 int main(VOID) {
-  UINT8 Record[80] = {0};
+  UINT8 Record[72] = {0};
   memcpy(Record, "SUNUEFI-EMBEDv1", 16);
   Record[16] = 3;
   Record[20] = 72;
@@ -14,14 +14,6 @@ int main(VOID) {
   Record[68] = 1;
   assert(!PianoProductHandoffThemeIsDark(Record));
   Record[68] = 0;
-  Record[16] = 4;
-  Record[20] = 80;
-  assert(PianoProductHandoffThemeIsDark(Record));
-  Record[20] = 72;
-  assert(!PianoProductHandoffThemeIsDark(Record));
-  Record[20] = 80;
-  Record[16] = 3;
-  Record[20] = 72;
   Record[64] = 0;
   assert(!PianoProductHandoffThemeIsDark(Record));
   Record[64] = 2;

@@ -22,11 +22,10 @@ def record(sequence=0, target=0, generation=GENERATION):
     return bytes(data)
 
 
-def theme_record(sequence=0, theme=0, generation=GENERATION, flags=0):
+def theme_record(sequence=0, theme=0, generation=GENERATION):
     data = bytearray(64)
     struct.pack_into('<16sIIQII16s8s', data, 0, b'SUNUEFI-THEME1', 1, 64,
                      sequence, theme, 0, generation, b'\0' * 8)
-    struct.pack_into('<I', data, 56, flags)
     struct.pack_into('<I', data, 36, zlib.crc32(data))
     return bytes(data)
 
@@ -71,8 +70,6 @@ class BootRequestTests(unittest.TestCase):
         cls.lib.PianoBootRequestSelect.restype = ctypes.c_uint
         cls.lib.PianoBootRequestSelectTheme.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
         cls.lib.PianoBootRequestSelectTheme.restype = ctypes.c_uint
-        cls.lib.PianoBootRequestSelectFlags.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-        cls.lib.PianoBootRequestSelectFlags.restype = ctypes.c_uint
         cls.lib.PianoBootRequestCrc32.argtypes = [ctypes.c_void_p]
         cls.lib.PianoBootRequestCrc32.restype = ctypes.c_uint32
 
@@ -91,10 +88,6 @@ class BootRequestTests(unittest.TestCase):
     def theme(self, data, generation=GENERATION):
         return self.lib.PianoBootRequestSelectTheme(ctypes.create_string_buffer(data),
                                                     ctypes.create_string_buffer(generation))
-
-    def flags(self, data, generation=GENERATION):
-        return self.lib.PianoBootRequestSelectFlags(ctypes.create_string_buffer(data),
-                                                     ctypes.create_string_buffer(generation))
 
     def test_crc_agrees_with_host_reference_and_ignores_stored_crc(self):
         for target in range(4):
@@ -133,7 +126,7 @@ class BootRequestTests(unittest.TestCase):
     def test_theme_sidecar_must_match_sequence_generation_crc_and_range(self):
         valid = bytearray(page(record(8, 2), theme_record(8, 1)))
         self.assertEqual(self.theme(bytes(valid)), 1)
-        for offset in (0, 16, 20, 24, 32, 36, 40, 60):
+        for offset in (0, 16, 20, 24, 32, 36, 40, 56):
             bad = bytearray(valid)
             bad[128 + offset] ^= 1
             self.assertEqual(self.theme(bytes(bad)), 0, hex(offset))
@@ -142,21 +135,6 @@ class BootRequestTests(unittest.TestCase):
         struct.pack_into('<I', bad, 128 + 36, 0)
         struct.pack_into('<I', bad, 128 + 36, zlib.crc32(bad[128:192]))
         self.assertEqual(self.theme(bytes(bad)), 0)
-        bad = bytearray(valid)
-        struct.pack_into('<I', bad, 128 + 56, 2)
-        struct.pack_into('<I', bad, 128 + 36, 0)
-        struct.pack_into('<I', bad, 128 + 36, zlib.crc32(bad[128:192]))
-        self.assertEqual(self.theme(bytes(bad)), 0)
-        self.assertEqual(self.flags(bytes(bad)), 0)
-
-    def test_auxos_flag_follows_selected_page_and_conflict_defaults_bundled(self):
-        installed = page(record(7, 4), theme_record(7, 0, flags=1))
-        bundled = page(record(6, 4), theme_record(6, 1, flags=0))
-        self.assertEqual(self.flags(installed + bundled), 1)
-        self.assertEqual(self.flags(bundled + installed), 1)
-        self.assertEqual(self.flags(page(record(7, 4)) + bundled), 0)
-        self.assertEqual(self.flags(page(record(5, 4), theme_record(5, 0, flags=1)) +
-                                   page(record(5, 4), theme_record(5, 0, flags=0))), 0)
 
     def test_equal_sequence_theme_conflict_falls_back_light(self):
         first = page(record(5, 3), theme_record(5, 1))
