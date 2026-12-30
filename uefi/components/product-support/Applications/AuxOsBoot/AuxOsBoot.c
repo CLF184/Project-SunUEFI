@@ -100,7 +100,7 @@ STATIC BOOLEAN ValidHeader(CONST UINT8 *Aux,UINTN Available,PIANO_AUX_PAYLOAD *H
   // this check a magic near the image end makes Available-HeaderBytes wrap.
   if(H->HeaderBytes>Available-sizeof(*H))return FALSE;
   BOOLEAN Single=H->RamdiskBytes==0&&H->DtbBytes==0&&H->RamdiskOffset==0&&H->DtbOffset==0;
-  BOOLEAN Full=H->RamdiskBytes>0&&H->RamdiskBytes<=RAW_INITRD_MAX&&
+  BOOLEAN Full=H->RamdiskBytes<=RAW_INITRD_MAX&&
     H->DtbBytes>=40&&H->DtbBytes<=RAW_DTB_MAX-0x10000&&H->RamdiskOffset%4096==0&&H->DtbOffset%4096==0&&
     H->RamdiskOffset<=Available&&H->RamdiskBytes<=Available-H->RamdiskOffset&&
     H->DtbOffset<=Available&&H->DtbBytes<=Available-H->DtbOffset;
@@ -156,6 +156,78 @@ STATIC EFI_STATUS FindSystemFdt(CONST VOID **Fdt){
   *Fdt=Tree;return EFI_SUCCESS;
 }
 STATIC BOOLEAN BootAlive(VOID){return gST!=NULL&&gST->BootServices==gBS;}
+// Piano cold boot only. Owners have stopped DMA. Never reuse ABL's CBs or
+// page tables. Stage bypass while SMRs are invalid, then publish the matches.
+// Qualcomm firmware turns a S2CR BYPASS write into FAULT; the last context
+// bank is the bypass route the AuxOS driver uses as well.
+STATIC VOID StreamTrace(CHAR8 *Trace,CHAR8 Stage,UINT32 Slot,UINT32 Value){
+  if(!Trace)return;
+  Trace[0]=Stage;
+  for(UINTN I=0;I<8;++I){
+    if(I<2)Trace[2-I]="0123456789abcdef"[(Slot>>(4*I))&15];
+    Trace[11-I]="0123456789abcdef"[(Value>>(4*I))&15];
+  }
+}
+STATIC VOID PianoAuxRestoreStreams(volatile UINT32 *Gr,CHAR8 *Trace){
+  STATIC CONST UINT32 Sid[5]={0x60,0x540,0,0x40,0x480};
+  STATIC CONST UINT32 Probe=0x100ffU,TypeMask=0x30000U;
+  volatile UINT32 *Smr=Gr+0x800/4,*S2cr=Gr+0xc00/4,*Cb=Smr,*Cbar=Smr;
+  UINT32 OldSmr[5],OldS2cr[5],OldProbe,OldSctlr=0,OldCbar=0,Value,Bypass=0;
+  BOOLEAN Quirk=FALSE,Touched=FALSE;
+  if((Gr[8]&0xff)!=127){StreamTrace(Trace,'G',0,Gr[8]);return;}
+  if((Gr[9]&0xff)!=83){StreamTrace(Trace,'B',0,Gr[9]);return;}
+  if((Gr[8]&BIT8)&&(Gr[0]&BIT3)){StreamTrace(Trace,'E',0,Gr[0]);return;}
+  if(Smr[2]!=0x80020800U){StreamTrace(Trace,'D',2,Smr[2]);return;}
+  if(S2cr[2]!=2){StreamTrace(Trace,'C',2,S2cr[2]);return;}
+  for(UINTN I=0;I<127;++I)if(I!=2 && (Smr[I]&BIT31)){StreamTrace(Trace,'V',I,Smr[I]);return;}
+  for(UINTN I=0;I<5;++I)if(Sid[I]){
+    OldSmr[I]=Smr[I];OldS2cr[I]=S2cr[I];
+  }
+  // Probe an unused slot like the driver: firmware that turns a BYPASS
+  // write into FAULT needs its last context bank as the bypass route.
+  OldProbe=S2cr[126];
+  S2cr[126]=Probe;
+  MemoryFence();
+  Value=S2cr[126];
+  if((Value&TypeMask)==BIT16){
+    S2cr[126]=OldProbe;
+  }else if((Value&TypeMask)==(2U<<16)){
+    UINT32 Id1=Gr[9],NumCb=Id1&0xffU,NumS2=(Id1>>16)&0xffU;
+    UINTN PgShift=(Id1&BIT31)?16U:12U,NumPage=(UINTN)1U<<(((Id1>>28)&7U)+1U);
+    Bypass=NumCb-1U;
+    if(NumCb<=NumS2+1U){StreamTrace(Trace,'H',0,Id1);goto Restore;}
+    Cb=Gr+(((NumPage+Bypass)<<PgShift)/4);
+    Cbar=Gr+(((((UINTN)1U<<PgShift)/4)+Bypass));
+    OldSctlr=*Cb;OldCbar=*Cbar;Touched=TRUE;Quirk=TRUE;
+    *Cb=0;*Cbar=BIT16;S2cr[126]=Bypass;
+    MemoryFence();
+    Value=*Cb;if(Value){StreamTrace(Trace,'T',Bypass,Value);goto Restore;}
+    Value=*Cbar;if((Value&TypeMask)!=BIT16){StreamTrace(Trace,'A',Bypass,Value);goto Restore;}
+    Value=S2cr[126];if((Value&0x300ffU)!=Bypass){StreamTrace(Trace,'S',126,Value);goto Restore;}
+  }else{StreamTrace(Trace,'Q',126,Value);goto Restore;}
+  for(UINTN I=0;I<5;++I)if(Sid[I])S2cr[I]=Quirk?Bypass:Probe;
+  MemoryFence();
+  for(UINTN I=0;I<5;++I)if(Sid[I]){
+    Value=S2cr[I];
+    if(Quirk?((Value&0x300ffU)!=Bypass):((Value&TypeMask)!=BIT16)){StreamTrace(Trace,'S',I,Value);goto Restore;}
+  }
+  for(UINTN I=0;I<5;++I)if(Sid[I])Smr[I]=BIT31|Sid[I];
+  MemoryFence();
+  for(UINTN I=0;I<5;++I)if(Sid[I]){
+    Value=Smr[I];
+    if(Value!=(BIT31|Sid[I])){StreamTrace(Trace,'M',I,Value);goto Restore;}
+  }
+  StreamTrace(Trace,'P',0,5);
+  return;
+Restore:
+  for(UINTN I=0;I<5;++I)if(Sid[I])Smr[I]=OldSmr[I];
+  MemoryFence();
+  for(UINTN I=0;I<5;++I)if(Sid[I] && (Smr[I]&BIT31))CpuDeadLoop();
+  for(UINTN I=0;I<5;++I)if(Sid[I])S2cr[I]=OldS2cr[I];
+  S2cr[126]=OldProbe;
+  if(Touched){*Cb=OldSctlr;*Cbar=OldCbar;}
+  MemoryFence();
+}
 STATIC VOID __attribute__((naked,noreturn)) RawEnter(UINT64 Tree,UINT64 Entry){
   __asm__ volatile("mov x4, x1\nmsr daifset, #15\nmsr cntv_ctl_el0, xzr\nmrs x9, sctlr_el1\n"
     "mov x10, #5\nbic x9, x9, x10\ndsb sy\nmsr sctlr_el1, x9\nisb\nic iallu\ndsb sy\nisb\n"
@@ -188,7 +260,7 @@ EFI_STATUS EFIAPI AuxOsBootEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *SystemTable)
   if(Single&&(FdtBytes<40||FdtBytes>RAW_DTB_MAX-0x10000))return EFI_COMPROMISED_DATA;
   UINTN Capacity=(Single?FdtBytes:(UINTN)H.DtbBytes)+0x10000;
   if(!Destination(Loaded,Address,H.KernelSpan)||!Destination(Loaded,RAW_DTB,Capacity)||
-     (!Single&&!Destination(Loaded,RAW_INITRD,(UINTN)H.RamdiskBytes))||
+     (H.RamdiskBytes&&!Destination(Loaded,RAW_INITRD,(UINTN)H.RamdiskBytes))||
      Overlap(Address,H.KernelSpan,(UINT64)(UINTN)Fdt,FdtBytes)||
      Overlap(RAW_DTB,Capacity,(UINT64)(UINTN)Fdt,FdtBytes)||
      Overlap(RAW_INITRD,H.RamdiskBytes,(UINT64)(UINTN)Fdt,FdtBytes)||
@@ -196,7 +268,7 @@ EFI_STATUS EFIAPI AuxOsBootEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *SystemTable)
      Overlap(RAW_DTB,Capacity,RAW_INITRD,H.RamdiskBytes))return EFI_ACCESS_DENIED;
   CopyMem((VOID *)(UINTN)Address,Kernel,(UINTN)H.KernelBytes);
   if(H.KernelSpan>H.KernelBytes)ZeroMem((VOID *)(UINTN)(Address+H.KernelBytes),(UINTN)(H.KernelSpan-H.KernelBytes));
-  if(!Single)CopyMem((VOID *)(UINTN)RAW_INITRD,Ramdisk,(UINTN)H.RamdiskBytes);
+  if(H.RamdiskBytes)CopyMem((VOID *)(UINTN)RAW_INITRD,Ramdisk,(UINTN)H.RamdiskBytes);
   VOID *Tree=(VOID *)(UINTN)RAW_DTB;
   if(FdtOpenInto(Dtb,Tree,(INT32)Capacity))return EFI_COMPROMISED_DATA;
   if(FdtPathOffset(Tree,"/cpus")<0||FdtPathOffset(Tree,"/reserved-memory")<0||
@@ -208,12 +280,15 @@ EFI_STATUS EFIAPI AuxOsBootEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *SystemTable)
   Status=PianoProductBootObjectsApplyGunyah(Tree,Capacity);if(Status!=EFI_SUCCESS)return Status;
   INT32 Chosen=FdtPathOffset(Tree,"/chosen");if(Chosen<0)return EFI_COMPROMISED_DATA;
   UINT64 Start=SwapBytes64(RAW_INITRD),End=SwapBytes64(RAW_INITRD+H.RamdiskBytes);
-  CHAR8 Cmdline[1537];ZeroMem(Cmdline,sizeof(Cmdline));
+  CHAR8 Cmdline[sizeof(H.Cmdline)+sizeof(H.ExtraCmdline)-1];ZeroMem(Cmdline,sizeof(Cmdline));
   UINTN CmdLen=AsciiStrnLenS(H.Cmdline,sizeof(H.Cmdline));
   UINTN ExtraLen=AsciiStrnLenS(H.ExtraCmdline,sizeof(H.ExtraCmdline));
   if(CmdLen+ExtraLen>=sizeof(Cmdline))return EFI_COMPROMISED_DATA;
   CopyMem(Cmdline,H.Cmdline,CmdLen);CopyMem(Cmdline+CmdLen,H.ExtraCmdline,ExtraLen);
-  if(Single){
+  STATIC CONST CHAR8 Probe[]=" sun_smmu=X00-00000000";
+  BOOLEAN TraceFits=CmdLen+ExtraLen+sizeof(Probe)<=sizeof(Cmdline);
+  if(TraceFits)CopyMem(Cmdline+CmdLen+ExtraLen,Probe,sizeof(Probe));
+  if(!H.RamdiskBytes){
     INT32 StartResult=FdtDelProp(Tree,Chosen,"linux,initrd-start");
     INT32 EndResult=FdtDelProp(Tree,Chosen,"linux,initrd-end");
     if((StartResult&&StartResult!=-1)||(EndResult&&EndResult!=-1))return EFI_COMPROMISED_DATA;
@@ -224,9 +299,15 @@ EFI_STATUS EFIAPI AuxOsBootEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *SystemTable)
     "linux,uefi-mmap-size","linux,uefi-mmap-desc-size","linux,uefi-mmap-desc-ver"};
   for(UINTN I=0;I<ARRAY_SIZE(Drop);++I){INT32 D=FdtDelProp(Tree,Chosen,Drop[I]);if(D&&D!=-1)return EFI_COMPROMISED_DATA;}
   if(FdtPack(Tree))return EFI_COMPROMISED_DATA;
+  CHAR8 *Trace=NULL;
+  if(TraceFits){
+    INT32 Bytes=0;
+    CHAR8 *Args=(CHAR8 *)FdtGetProp(Tree,Chosen,"bootargs",&Bytes);
+    if(Args && Bytes==(INT32)(CmdLen+ExtraLen+sizeof(Probe)))Trace=Args+Bytes-13;
+  }
   WriteBackInvalidateDataCacheRange((VOID *)(UINTN)Address,(UINTN)H.KernelSpan);
   WriteBackInvalidateDataCacheRange(Tree,Capacity);
-  if(!Single)WriteBackInvalidateDataCacheRange((VOID *)(UINTN)RAW_INITRD,(UINTN)H.RamdiskBytes);
+  if(H.RamdiskBytes)WriteBackInvalidateDataCacheRange((VOID *)(UINTN)RAW_INITRD,(UINTN)H.RamdiskBytes);
   // CoreExitBootServices retires the product owners and validates this image
   // natively before terminating the map. Calling the library here as well
   // would notify the provider twice and its second BeforeExit is refused.
@@ -253,6 +334,8 @@ EFI_STATUS EFIAPI AuxOsBootEntry(EFI_HANDLE Image,EFI_SYSTEM_TABLE *SystemTable)
   }
   Status=PianoProductExitBootServicesResult(Exit,Exit==EFI_INVALID_PARAMETER);
   if(Status!=EFI_SUCCESS)return Status;
+  PianoAuxRestoreStreams((volatile UINT32 *)(UINTN)0x15000000U,Trace);
+  if(Trace)WriteBackInvalidateDataCacheRange(Trace,12);
   RawEnter(RAW_DTB,Address);
   return EFI_ABORTED;
 }

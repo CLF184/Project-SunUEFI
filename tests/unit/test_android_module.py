@@ -401,6 +401,7 @@ class AndroidModuleTests(unittest.TestCase):
                 ['storage-plan','flash'], ['storage-plan','flash','none'],
                 ['storage-plan','flash','esp;id'], ['storage-plan','flash','32'],
                 ['theme-set','auto'], ['theme-set','dark','extra'],
+                ['auxos-install','zz','1'], ['auxos-install','6175786f73','x'],
                 ['confirm-bootloader']]) await assert.rejects(m.nativeAction(...args));
             assert.equal(calls,1);
             const bootCommands=[];
@@ -432,6 +433,12 @@ class AndroidModuleTests(unittest.TestCase):
             };
             assert.deepEqual(await m.nativeAction('theme-set','dark'),{theme:'dark',stored:true});
             assert.deepEqual(themes,['/system/bin/sh /data/adb/modules/piano_sunuefi/action.sh theme-set dark']);
+            const auxos=[];
+            window.ksu.exec=(command,_options,callback)=>{
+              auxos.push(command); window[callback](0,JSON.stringify({sha256:'test'}),'');
+            };
+            assert.deepEqual(await m.nativeAction('auxos-install','6175786f73','123'),{sha256:'test'});
+            assert.deepEqual(auxos,['/system/bin/sh /data/adb/modules/piano_sunuefi/action.sh auxos-install 6175786f73 123']);
             window.ksu.exec=(_command,_options,callback)=>window[callback](1,'','已按音量上取消，尚未写入。');
             await assert.rejects(m.nativeAction('reinstall'),/音量上取消/);
           }
@@ -442,6 +449,8 @@ class AndroidModuleTests(unittest.TestCase):
         html = (mod.ROOT / 'android/module/webroot/index.html').read_text(encoding='utf-8')
         style = (mod.ROOT / 'android/module/webroot/style.css').read_text(encoding='utf-8')
         self.assertIn('id="theme" class="theme-toggle"', html)
+        self.assertIn('id="choose-auxos"', html)
+        self.assertIn('accept="*/*"', html)
         self.assertIn('[data-theme="dark"]', style)
         self.assertIn('--bg:#101413', style)
         self.assertIn('--accent:#55dbc7', style)

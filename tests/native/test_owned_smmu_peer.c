@@ -125,7 +125,7 @@ int main(void){
   close_usb();valid();
   // Pure contract never changes either baseline nor the original strict close.
   assert(ufs->Before.RawSmr[1]==0x540 && ufs->Before.RawS2cr[1]==0x20001);
-  for(UINTN Case=0;Case<24;Case++){
+  for(UINTN Case=0;Case<25;Case++){
     setup();close_usb();
     switch(Case){
       case 0:execution.DeviceHalted=FALSE;break;case 1:execution.DmaBuffersFreed=8;break;
@@ -140,6 +140,7 @@ int main(void){
       case 18:now.RawS2cr[113]^=1;break;case 19:now.Device[0].Tcr^=1;break;
       case 20:now.Device[2].Mair0^=1;break;case 21:now.Groups--;break;
       case 22:now.Device[1].Present=TRUE;break;case 23:usb->TableMemory.Signature=1;break;
+      case 24:execution.PhyRetained=TRUE;break;
     }
     assert(PianoOwnedSmmuMakeRetiredUsbProof(usb,&execution,&now,&proof)!=EFI_SUCCESS && !proof.Valid);
   }
@@ -168,6 +169,27 @@ int main(void){
   assert(PianoOwnedSmmuClose(ufs)==EFI_COMPROMISED_DATA && ufs->TableMemory.Quarantined && destroy_calls==1 && free_calls==1);
   setup();close_usb();valid();ufs->RetiredUsbContract=&contract;capture=detached;capture.RawS2cr[1]=0x20001;
   assert(PianoOwnedSmmuClose(ufs)==EFI_COMPROMISED_DATA && destroy_calls==1 && free_calls==1);
+  // AuxOS handoff retains the UEFI-owned PHY and USB clocks/GDSCs after DMA
+  // and the USB SMMU domain are gone. The proof names this state explicitly;
+  // ordinary retirement cannot reuse it and this kind cannot claim normal release.
+  setup();close_usb();
+  execution=(PIANO_SMMU_USB_RETIRE_EVIDENCE){.Revision=1,.DeviceCleanupStatus=EFI_SUCCESS,
+    .ControllerCleanupStatus=EFI_SUCCESS,.DeviceHalted=TRUE,.DmaFreed=TRUE,
+    .ClocksReleased=FALSE,.GdscReleased=FALSE,.PhyRetained=TRUE,.DmaBuffersFreed=9,
+    .ClockReleaseMask=0,.Kind=PIANO_USB_RETIRE_HANDOFF_RETAINED};
+  valid();ufs->RetiredUsbContract=&contract;capture=detached;
+  assert(PianoOwnedSmmuClose(ufs)==EFI_SUCCESS && ufs->CloseLedger.ExactClose && destroy_calls==2 && free_calls==2);
+  for(UINTN Case=0;Case<6;++Case){
+    setup();close_usb();
+    execution=(PIANO_SMMU_USB_RETIRE_EVIDENCE){.Revision=1,.DeviceCleanupStatus=EFI_SUCCESS,
+      .ControllerCleanupStatus=EFI_SUCCESS,.DeviceHalted=TRUE,.DmaFreed=TRUE,
+      .ClocksReleased=FALSE,.GdscReleased=FALSE,.PhyRetained=TRUE,.DmaBuffersFreed=9,
+      .ClockReleaseMask=0,.Kind=PIANO_USB_RETIRE_HANDOFF_RETAINED};
+    switch(Case){case 0:execution.PhyRetained=FALSE;break;case 1:execution.ClocksReleased=TRUE;break;
+      case 2:execution.GdscReleased=TRUE;break;case 3:execution.ClockReleaseMask=PIANO_USB_CLOCK_RELEASE_MASK;break;
+      case 4:execution.DmaBuffersFreed=8;break;case 5:execution.Kind=PIANO_USB_RETIRE_RUNNING;break;}
+    assert(PianoOwnedSmmuMakeRetiredUsbProof(usb,&execution,&now,&proof)!=EFI_SUCCESS && !proof.Valid);
+  }
   // A device-produced pre-DMA CSFTRST rollback changes only the allocation
   // accounting. Its exact close, identity and live peer checks stay identical.
   setup();close_usb();execution.Kind=PIANO_USB_RETIRE_STARTUP_FAILED_CLEAN;execution.StartupStatus=EFI_TIMEOUT;
@@ -175,7 +197,7 @@ int main(void){
   assert(PianoOwnedSmmuClose(ufs)==EFI_SUCCESS && ufs->CloseLedger.ExactClose && destroy_calls==2 && free_calls==2);
   for(UINTN Case=0;Case<10;++Case){
     setup();close_usb();execution.Kind=PIANO_USB_RETIRE_STARTUP_FAILED_CLEAN;execution.StartupStatus=EFI_TIMEOUT;execution.DmaBuffersFreed=0;
-    switch(Case){case 0:execution.Kind=PIANO_USB_RETIRE_RUNNING;break;case 1:execution.Kind=2;break;
+    switch(Case){case 0:execution.Kind=PIANO_USB_RETIRE_RUNNING;break;case 1:execution.Kind=3;break;
       case 2:execution.StartupStatus=EFI_SUCCESS;break;case 3:execution.DmaBuffersAllocated=1;break;
       case 4:execution.DmaBuffersFreed=1;break;case 5:execution.DeviceCleanupStatus=EFI_TIMEOUT;break;
       case 6:execution.ClockReleaseMask=0xfe;break;case 7:usb->CloseLedger.Uncertain=TRUE;break;

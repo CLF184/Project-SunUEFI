@@ -37,7 +37,6 @@ if [ "$operation" = status ]; then
     --active-slot "$slot" --installed-state "$MODPATH/install-state.json" --json --read-only
 else
   [ "$target" != linux ] || piano_linux_available || exit 2
-  [ "$target" != windows ] || piano_auxos_available || exit 2
   if [ "$operation" = request ]; then
     # A future bridge must collect explicit user confirmation, then pass this bounded token.
     [ "${3:-}" = --confirm ] && [ "$#" = 3 ] || exit 2

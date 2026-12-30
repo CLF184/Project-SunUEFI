@@ -222,11 +222,12 @@ int PianoBootSelectRecoveryLayout(const PIANO_BOOT_SELECT_META *M, uint64_t Base
 }
 
 int PianoBootSelectEntry(const PIANO_BOOT_SELECT_META *M, const void *Fdt, uint64_t Base,
-                         uint64_t SelectorBytes, unsigned *ThemeOut) {
+                         uint64_t SelectorBytes, unsigned *ThemeOut, unsigned *FlagsOut) {
   FDT_RESULT R;
   unsigned Requested = 0;
-  unsigned Theme = PIANO_BOOT_REQUEST_THEME_LIGHT;
+  unsigned Theme = PIANO_BOOT_REQUEST_THEME_LIGHT, Flags = 0;
   if(ThemeOut)*ThemeOut=Theme;
+  if(FlagsOut)*FlagsOut=Flags;
   uint64_t Address = (uintptr_t)Fdt;
   if (!PianoBootSelectMetadataValid(M, SelectorBytes) || Base > UINT64_MAX - M->ContainerBytes) return PIANO_SELECT_INVALID_METADATA;
   Trace(2,Base,Address);
@@ -245,6 +246,7 @@ int PianoBootSelectEntry(const PIANO_BOOT_SELECT_META *M, const void *Fdt, uint6
   if(Pages <= M->SelectorOffset && PIANO_BOOT_REQUEST_PAGES_BYTES <= M->SelectorOffset-Pages) {
     Requested = PianoBootRequestSelect((const void *)(uintptr_t)(Base+Pages), M->AppSha256);
     Theme = PianoBootRequestSelectTheme((const void *)(uintptr_t)(Base+Pages), M->AppSha256);
+    Flags = PianoBootRequestSelectFlags((const void *)(uintptr_t)(Base+Pages), M->AppSha256);
   }
   if(!Requested && R.Mode!=PIANO_SELECT_RECOVERY)Trace(4,Base,Address);
   // Preserve the exact request target for the product policy. Consumption on
@@ -256,5 +258,6 @@ int PianoBootSelectEntry(const PIANO_BOOT_SELECT_META *M, const void *Fdt, uint6
   Target = PianoEarlyChoose(Fdt, Target, Theme);
 #endif
   if(ThemeOut)*ThemeOut=Theme;
+  if(FlagsOut)*FlagsOut=Flags;
   return (int)Target;
 }

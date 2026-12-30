@@ -46,12 +46,13 @@ typedef struct {
 #define PIANO_SMMU_USB_RETIRE_REVISION 1U
 #define PIANO_USB_RETIRE_RUNNING 0U
 #define PIANO_USB_RETIRE_STARTUP_FAILED_CLEAN 1U
+#define PIANO_USB_RETIRE_HANDOFF_RETAINED 2U
 // Supplied by the trusted device/controller ledger after the complete USB
 // shutdown, not by a host request or by inference from an invalid SMR alone.
 typedef struct {
   UINT32 Revision;
   EFI_STATUS DeviceCleanupStatus,ControllerCleanupStatus;
-  BOOLEAN DeviceHalted,DmaFreed,ClocksReleased,GdscReleased;
+  BOOLEAN DeviceHalted,DmaFreed,ClocksReleased,GdscReleased,PhyRetained;
   UINT32 DmaBuffersFreed,ClockReleaseMask;
   UINT32 Kind;
   EFI_STATUS StartupStatus;

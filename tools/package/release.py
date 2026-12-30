@@ -53,8 +53,8 @@ def main(argv):
             '--dtb', 'vendor/piano-linux/board.dtb',
             '--cpu-model-overlay', kernel['cpu_model_overlay'],
             '--panel-vendor', kernel['preferred_display_mode']['panel_vendor']]
-    # AuxOsBoot.efi is generated on the tablet from the user's AuxiliaryOS
-    # image; the build only ships the converter and the empty template.
+    # AuxOS is carried inside the product BOOT APPv2 payload and is not copied
+    # into the Linux ESP image.
     for overlay in kernel['additional_dtb_overlays']:
         args += ['--dtb-overlay', overlay]
     uki = any(value == '--boot-layout=uki' or

@@ -187,7 +187,7 @@ jobs:
           else
             gh release create "$tag" "${files[@]}" --prerelease \
               --title "Windows AuxOS $tag" \
-              --notes "Windows/AuxOS 通过 ESP 分区的 AuxOS 载荷启动；产物对应提交 ${GITHUB_SHA}。"
+              --notes "Windows/AuxOS 通过 BOOT 内嵌的 AuxOS 载荷启动；产物对应提交 ${GITHUB_SHA}。"
           fi
 
   logs:

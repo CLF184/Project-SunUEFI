@@ -29,10 +29,39 @@ CONST PIANO_COLD_BOOT_OBJECT_REPORT *PianoProductBootObjectsSnapshot(VOID){retur
 UINT32 PianoProductBootObjectsFactoryPanel(VOID){return !mObjectsLost&&mObjectsStatus==EFI_SUCCESS&&mObjectsValidation==EFI_SUCCESS&&mObjects.Coherent?mObjects.FactoryPanel:PianoFactoryPanelUnknown;}
 EFI_STATUS PianoProductBootObjectsApplyGunyah(VOID *Tree,UINTN Capacity){
  if(!Tree||Capacity<40||Capacity>0x210000||FdtCheckHeader(Tree)||FdtTotalSize(Tree)>Capacity)return EFI_INVALID_PARAMETER;
- INT32 Rm=FdtNodeOffsetByCompatible(Tree,-1,"gunyah-resource-manager");
- if(Rm<0)return Rm==-1?EFI_SUCCESS:EFI_COMPROMISED_DATA;
  BOOLEAN Valid=!mObjectsLost&&mObjectsStatus==EFI_SUCCESS&&mObjectsValidation==EFI_SUCCESS&&
                mObjects.Coherent&&mObjects.Gunyah.Valid;
+ INT32 Rm=FdtNodeOffsetByCompatible(Tree,-1,"gunyah-resource-manager");
+ if(Rm==-1&&Valid){
+  // The AuxOS boot image DTB drops the RM node: its capability IDs belong to
+  // the boot that produced them. Rebuild the node from the current snapshot.
+  INT32 Hyp=FdtNodeOffsetByCompatible(Tree,-1,"qcom,gunyah-hypervisor");
+  if(Hyp<0)return Hyp==-1?EFI_SUCCESS:EFI_COMPROMISED_DATA;
+  STATIC CONST CHAR8 Prefix[]="qcom,resource-manager-rpc@",Hex[]="0123456789abcdef";
+  CHAR8 Name[sizeof(Prefix)+16];
+  CopyMem(Name,Prefix,sizeof(Prefix)-1);
+  for(UINTN I=0;I<8;++I){
+   Name[sizeof(Prefix)-1+I*2]=Hex[mObjects.Gunyah.Resources[I]>>4];
+   Name[sizeof(Prefix)-1+I*2+1]=Hex[mObjects.Gunyah.Resources[I]&0xF];
+  }
+  Name[sizeof(Name)-1]=0;
+  Rm=FdtAddSubnode(Tree,Hyp,Name);
+  if(Rm<0)return EFI_COMPROMISED_DATA;
+  STATIC CONST CHAR8 Compatible[]="gunyah-resource-manager\0qcom,resource-manager-1-0\0qcom,resource-manager";
+  if(FdtSetProp(Tree,Rm,"compatible",Compatible,sizeof(Compatible)))return EFI_COMPROMISED_DATA;
+  {
+   // The fixed RM properties ABL also writes on fastboot.
+   UINT32 FreeIrqStart=SwapBytes32(0x3c0U),MessageSize=SwapBytes32(0xf0U),QueueDepth=SwapBytes32(8U);
+   if(FdtSetProp(Tree,Rm,"qcom,free-irq-start",&FreeIrqStart,sizeof(FreeIrqStart))||
+      FdtSetProp(Tree,Rm,"qcom,is-full-duplex","",0)||
+      FdtSetProp(Tree,Rm,"qcom,rx-message-size",&MessageSize,sizeof(MessageSize))||
+      FdtSetProp(Tree,Rm,"qcom,tx-message-size",&MessageSize,sizeof(MessageSize))||
+      FdtSetProp(Tree,Rm,"qcom,rx-queue-depth",&QueueDepth,sizeof(QueueDepth))||
+      FdtSetProp(Tree,Rm,"qcom,tx-queue-depth",&QueueDepth,sizeof(QueueDepth)))return EFI_COMPROMISED_DATA;
+  }
+  DEBUG((DEBUG_WARN,"PIANO_GUNYAH_DTB current_boot_resources=rebuilt rm=%d\n",Rm));
+ }
+ if(Rm<0)return Rm==-1?EFI_SUCCESS:EFI_COMPROMISED_DATA;
  // A captured DT's old capability IDs are not usable in another boot.
  // Missing current metadata disables only RM, never the Linux boot route.
  if(!Valid){

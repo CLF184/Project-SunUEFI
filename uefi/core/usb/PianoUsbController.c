@@ -610,7 +610,9 @@ EFI_STATUS PianoUsbControllerMakeRetiredUsbProof(CONST VOID *Fdt,PIANO_SMMU_RETI
   if(Proof==NULL)return EFI_INVALID_PARAMETER;
   ControllerZero(Proof,sizeof(*Proof));
 #if PIANO_USB_UFS_FETCH || PIANO_USB_SERVICE
-  if(!mControllerRetireValid || mStartupFailureValid || mRetireProofConsumed || mUsbControllerRunning || mUsbCleanupBlocked || Fdt!=mUsbContext.Fdt)return EFI_NOT_READY;
+  if(!mControllerRetireValid || mStartupFailureValid || mRetireProofConsumed ||
+     (mUsbControllerRunning!=(mControllerRetire.Kind==PIANO_USB_RETIRE_HANDOFF_RETAINED)) ||
+     mUsbCleanupBlocked || Fdt!=mUsbContext.Fdt)return EFI_NOT_READY;
   PIANO_SMMU_SNAPSHOT Current;EFI_STATUS S=PianoSmmuCapture(Fdt,"usb-retired-proof-current",&Current);if(S!=EFI_SUCCESS)return EFI_ERROR(S)?S:EFI_DEVICE_ERROR;
   S=PianoOwnedSmmuMakeRetiredUsbProof(&mUsbContext,&mControllerRetire,&Current,Proof);
   if(S==EFI_SUCCESS)mRetireProofConsumed=TRUE;
@@ -992,6 +994,35 @@ EFI_STATUS PianoUsbControllerServiceStop(EFI_STATUS Reason,PIANO_USB_SERVICE_RET
 #endif
   S=RemoveShutdown();if(S!=EFI_SUCCESS){mUsbCleanupBlocked=TRUE;Report->Retained=TRUE;return Report->Status=EFI_ERROR(S)?S:EFI_DEVICE_ERROR;}
   if(mPersistent.ExitEvent!=NULL){S=gBS->CloseEvent(mPersistent.ExitEvent);if(S!=EFI_SUCCESS){mUsbCleanupBlocked=TRUE;Report->Retained=TRUE;return Report->Status=EFI_ERROR(S)?S:EFI_DEVICE_ERROR;}mPersistent.ExitEvent=NULL;}
+  BOOLEAN RetainPhy=Report->DeviceStatus==EFI_SUCCESS && mPersistent.Config.KeepPhyAwake &&
+    mPersistent.Config.KeepPhyAwake();
+  if(RetainPhy) {
+    if(mPersistent.Clock==NULL || mPersistent.Held!=PIANO_USB_CLOCK_COUNT ||
+       !mPersistent.DomainHeld || !mPersistent.PhyDomainHeld) {
+      mUsbCleanupBlocked=TRUE;Report->Retained=TRUE;Report->Clean=FALSE;
+      return Report->Status=EFI_DEVICE_ERROR;
+    }
+    Report->PhyRetained=TRUE;Report->ClocksReleased=FALSE;Report->ClockReleaseMask=0;
+    Report->Status=EFI_SUCCESS;
+    Report->Clean=!Report->Retained && Report->DeviceStatus==EFI_SUCCESS && Report->DomainFreed;
+    if(Report->Clean) {
+      mControllerRetire=(PIANO_SMMU_USB_RETIRE_EVIDENCE){.Revision=1,
+        .DeviceCleanupStatus=Report->DeviceStatus,.ControllerCleanupStatus=EFI_SUCCESS,
+        .DeviceHalted=Report->DeviceHalted,.DmaFreed=Report->DmaFreed,
+        .ClocksReleased=FALSE,.GdscReleased=FALSE,.PhyRetained=TRUE,
+        .DmaBuffersFreed=Report->DmaBuffersFreed,.ClockReleaseMask=0,
+        .Kind=PIANO_USB_RETIRE_HANDOFF_RETAINED};
+      mControllerRetireValid=TRUE;mRetireProofConsumed=FALSE;
+    }
+    DEBUG((DEBUG_WARN,"SUNUEFI_USB_PHY_RETAIN handoff=1 clean=%u clocks_held=%u domains_held=%u phy_stop_skipped=1 dma_freed=%u domain_freed=%u\n",
+      Report->Clean,mPersistent.Held,mPersistent.DomainHeld&&mPersistent.PhyDomainHeld,
+      Report->DmaBuffersFreed,Report->DomainFreed));
+    if(!Report->Clean) {
+      mUsbCleanupBlocked=TRUE;Report->Retained=TRUE;
+      return Report->Status=EFI_DEVICE_ERROR;
+    }
+    return Report->Status;
+  }
   S=PianoUsbPhyStop();
   DEBUG((DEBUG_WARN,"SUNUEFI_USB_PHY_STOP %r\n",S));
   if(S!=EFI_SUCCESS){mUsbCleanupBlocked=TRUE;Report->Retained=TRUE;return Report->Status=S;}

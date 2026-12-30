@@ -6,6 +6,7 @@ typedef struct {
   UINT32 Revision;
   EFI_STATUS Status,DeviceStatus,OwnedCloseStatus,TimerCloseStatus;
   BOOLEAN Attempted,Clean,Retained,DeviceHalted,DmaFreed,DomainFreed,ClocksReleased;
+  BOOLEAN PhyRetained;
   UINT32 DmaBuffersFreed,ClockReleaseMask;
   // The host session is retired first; the device fields then come from the
   // device stop made when it started

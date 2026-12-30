@@ -18,6 +18,10 @@ sys.path.insert(0, str(ROOT / 'tools'))
 from package_auxos_boot import compact
 
 DEFAULT_TEMPLATE = ROOT / 'artifacts/product/AuxOsBootTemplate.efi'
+CMDLINE_BYTES = 1536
+EXTRA_CMDLINE_BYTES = 512
+MAX_CMDLINE = CMDLINE_BYTES + EXTRA_CMDLINE_BYTES - 2
+CMDLINE_BUFFER_BYTES = MAX_CMDLINE + 1
 
 
 def align(value, alignment):
@@ -83,6 +87,31 @@ def append_payload(template, payload):
                          'image_bytes': len(data), 'size_of_image': struct.unpack_from('<I', data, size_of_image)[0]}
 
 
+def set_extra_cmdline(payload, extra):
+    encoded = extra.encode('utf-8')
+    data = bytearray(payload)
+    magic = b"SUNUEFI-AUXv1".ljust(16, b"\0")
+    if len(data) < 4096 or data[:16] != magic:
+        raise ValueError('AuxOsBoot payload is not SUNUEFI-AUXv1')
+    if b'\0' in encoded or b'\0' not in data[264:1800]:
+        raise ValueError('AuxOsBoot command line is invalid')
+    base = bytes(data[264:1800]).split(b'\0', 1)[0]
+    tokens, seen = [], set()
+    for word in base.split() + encoded.split():
+        if word not in seen:
+            seen.add(word)
+            tokens.append(word)
+    merged = b' '.join(tokens)
+    if not merged or len(merged) > MAX_CMDLINE:
+        raise ValueError('AuxOsBoot extra command line is too long')
+    data[264:1800 + 512] = bytes(CMDLINE_BYTES + EXTRA_CMDLINE_BYTES)
+    first = min(len(merged), CMDLINE_BYTES - 1)
+    data[264:264 + first] = merged[:first]
+    if first < len(merged):
+        data[1800:1800 + len(merged) - first] = merged[first:]
+    return bytes(data)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('source', type=Path, help='AuxiliaryOS release APK or Android boot v0 image')
@@ -91,6 +120,8 @@ def main():
                         help='AuxOsBootTemplate.efi built by ./build.sh uefi')
     parser.add_argument('--payload', type=Path,
                         help='Reuse an existing SUNUEFI-AUXv2 payload instead of converting source')
+    parser.add_argument('--extra-cmdline',
+                        help='Append runtime boot arguments to a boot-v0 AuxOS payload')
     args = parser.parse_args()
     if args.payload:
         payload = args.payload.read_bytes()
@@ -104,6 +135,10 @@ def main():
         record['source'] = str(args.source)
     if not payload or len(payload) > 64 * 1024 * 1024:
         raise SystemExit('AuxOS payload size is invalid')
+    if args.extra_cmdline:
+        if record.get('direct_efi'):
+            raise SystemExit('--extra-cmdline requires a SUNUEFI-AUX payload')
+        payload = set_extra_cmdline(payload, args.extra_cmdline)
     if record.get('direct_efi'):
         result = payload
         layout = {'payload_offset': 0, 'payload_bytes': len(payload), 'image_bytes': len(payload)}

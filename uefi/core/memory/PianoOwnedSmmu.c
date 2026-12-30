@@ -545,12 +545,16 @@ STATIC BOOLEAN UsbRetiredPeers(CONST PIANO_OWNED_SMMU *U,CONST PIANO_SMMU_SNAPSH
 }
 STATIC EFI_STATUS PeerRetired(CONST PIANO_OWNED_SMMU *U,CONST PIANO_SMMU_USB_RETIRE_EVIDENCE *E,CONST PIANO_SMMU_SNAPSHOT *Now) {
   if(U==NULL || E==NULL || Now==NULL)return EFI_INVALID_PARAMETER;
-  BOOLEAN BuffersRetired=E->Kind==PIANO_USB_RETIRE_RUNNING?E->DmaBuffersFreed==9:
+  BOOLEAN Handoff=E->Kind==PIANO_USB_RETIRE_HANDOFF_RETAINED;
+  BOOLEAN BuffersRetired=(E->Kind==PIANO_USB_RETIRE_RUNNING || Handoff)?E->DmaBuffersFreed==9:
     E->Kind==PIANO_USB_RETIRE_STARTUP_FAILED_CLEAN && E->StartupStatus==EFI_TIMEOUT &&
     E->DmaBuffersAllocated==0 && E->DmaBuffersFreed==0;
+  BOOLEAN PowerRetired=Handoff?
+    E->PhyRetained==TRUE && E->ClocksReleased==FALSE && E->GdscReleased==FALSE && E->ClockReleaseMask==0:
+    E->PhyRetained==FALSE && E->ClocksReleased==TRUE && E->GdscReleased==TRUE &&
+    E->ClockReleaseMask==PIANO_USB_CLOCK_RELEASE_MASK;
   if(E->Revision!=PIANO_SMMU_USB_RETIRE_REVISION || E->DeviceCleanupStatus!=EFI_SUCCESS || E->ControllerCleanupStatus!=EFI_SUCCESS ||
-     E->DeviceHalted!=TRUE || E->DmaFreed!=TRUE || E->ClocksReleased!=TRUE || E->GdscReleased!=TRUE ||
-     !BuffersRetired || E->ClockReleaseMask!=PIANO_USB_CLOCK_RELEASE_MASK || U->DeviceIndex!=1 || !U->OwnedIdentitySaved ||
+     E->DeviceHalted!=TRUE || E->DmaFreed!=TRUE || !PowerRetired || !BuffersRetired || U->DeviceIndex!=1 || !U->OwnedIdentitySaved ||
      U->Attached || U->Verified || U->ExitRetained || U->Domain!=NULL || U->TableMemory.Signature || U->TableMemory.Quarantined ||
      U->TableMemory.Active || U->TableMemory.Mapped || U->TableMemory.Cpu!=NULL || U->TableMemory.AllocationPages)return EFI_NOT_READY;
   CONST PIANO_SMMU_CLOSE_LEDGER *L=&U->CloseLedger;

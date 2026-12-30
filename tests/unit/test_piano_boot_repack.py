@@ -208,8 +208,18 @@ class PianoBootRepackTests(unittest.TestCase):
                                    capture_output=True, text=True, check=True)
             light = json.loads(light.stdout)
             self.assertEqual((light['target'], light['theme']), (4, 'light'))
+            installed = base / 'auxos-installed.img'
+            result = json.loads(subprocess.check_output(
+                [str(self.binary), 'request', '--input', str(themed_again), '--output', str(installed),
+                 '--auxos', 'installed'], text=True))
+            self.assertEqual((result['target'], result['theme'], result['auxos_installed']), (4, 'light', True))
+            bundled = base / 'auxos-bundled.img'
+            result = json.loads(subprocess.check_output(
+                [str(self.binary), 'request', '--input', str(installed), '--output', str(bundled),
+                 '--auxos', 'bundled'], text=True))
+            self.assertEqual((result['target'], result['theme'], result['auxos_installed']), (4, 'light', False))
             restored_themed = base / 'restored-themed.img'
-            subprocess.run([str(self.binary), 'restore', '--input', str(themed_again),
+            subprocess.run([str(self.binary), 'restore', '--input', str(bundled),
                             '--output', str(restored_themed)], capture_output=True, check=True)
             self.assertEqual(restored_themed.read_bytes(), image)
 

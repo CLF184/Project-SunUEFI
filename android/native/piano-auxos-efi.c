@@ -30,6 +30,10 @@ unsigned ZSTD_isError(size_t result);
 #define MAX_DTB 0x1F0000u
 #define MAX_RAMDISK (16u * 1024u * 1024u)
 #define MAX_ZSTD (64u * 1024u * 1024u)
+#define AUX_CMDLINE_BYTES 1536u
+#define AUX_EXTRA_CMDLINE_BYTES 512u
+#define AUX_MAX_CMDLINE (AUX_CMDLINE_BYTES + AUX_EXTRA_CMDLINE_BYTES - 2u)
+#define AUX_CMDLINE_BUFFER_BYTES (AUX_MAX_CMDLINE + 1u)
 
 struct blob { unsigned char *data; size_t size; };
 
@@ -364,7 +368,7 @@ static struct blob append_payload(const struct blob *template_blob, const struct
 static void copy_cmdline(unsigned char *output, size_t capacity, const unsigned char *data) {
   const char *cmdline = (const char *)data + 64;
   const char *extra = (const char *)data + 608;
-  char combined[512 + 1 + 1024 + 1];
+  char combined[AUX_CMDLINE_BUFFER_BYTES];
   snprintf(combined, sizeof(combined), "%.512s %.1024s", cmdline, extra);
 
   static const char disabled[] = "panic=0 reboot_timeout=0";
@@ -389,6 +393,38 @@ static void copy_cmdline(unsigned char *output, size_t capacity, const unsigned 
   // AuxOS processes options in order, including those after a quoted space.
   if (used) output[used++] = ' ';
   memcpy(output + used, disabled, sizeof(disabled));
+}
+
+static size_t append_unique_words(char *output, size_t used, size_t capacity, const char *text) {
+  const char *at = text;
+  while (*at) {
+    while (isspace((unsigned char)*at)) ++at;
+    if (!*at) break;
+    const char *start = at;
+    while (*at && !isspace((unsigned char)*at)) ++at;
+    size_t length = (size_t)(at - start), cursor = 0;
+    int found = 0;
+    while (cursor < used) {
+      while (cursor < used && isspace((unsigned char)output[cursor])) ++cursor;
+      size_t word = cursor;
+      while (cursor < used && !isspace((unsigned char)output[cursor])) ++cursor;
+      if (cursor - word == length && !memcmp(output + word, start, length)) { found = 1; break; }
+    }
+    if (found) continue;
+    require(used + (used ? 1 : 0) + length < capacity, "command line is too long");
+    if (used) output[used++] = ' ';
+    memcpy(output + used, start, length); used += length;
+  }
+  return used;
+}
+
+static void store_cmdline(unsigned char *payload, const char *cmdline, size_t length) {
+  // Keep both public array terminators valid; the loader joins the two fields.
+  require(length && length <= AUX_MAX_CMDLINE, "command line is too long");
+  memset(payload + 264, 0, AUX_CMDLINE_BYTES + AUX_EXTRA_CMDLINE_BYTES);
+  size_t first = length < AUX_CMDLINE_BYTES ? length : AUX_CMDLINE_BYTES - 1u;
+  memcpy(payload + 264, cmdline, first);
+  if (length > first) memcpy(payload + 1800, cmdline + first, length - first);
 }
 
 static void validate_efi_image(const struct blob *kernel) {
@@ -421,29 +457,12 @@ static struct blob load_apk_kernel(const struct blob *apk) {
   return kernel;
 }
 
-static struct blob make_boot_payload(const struct blob *image) {
+static struct blob pack_parts(const struct blob *image, struct blob kernel,
+    const unsigned char *ramdisk, size_t ramdisk_size, const unsigned char *dtb, size_t dtb_size,
+    const char *cmdline) {
   const unsigned char *data = image->data;
-  require(image->size >= 2048 && !memcmp(data, "ANDROID!", 8), "source is not an Android boot image");
-  uint32_t kernel_size = le32(data + 8), kernel_addr = le32(data + 12);
-  uint32_t ramdisk_size = le32(data + 16), ramdisk_addr = le32(data + 20);
-  uint32_t second_size = le32(data + 24);
-  uint32_t tags_addr = le32(data + 32), page = le32(data + 36);
-  uint32_t version = le32(data + 40);
-  require(version == 0 && second_size == 0 && page == PAGE, "only Android boot v0 page 2048 is supported");
-  require(kernel_size > 0 && kernel_size <= MAX_KERNEL && kernel_size <= image->size - page, "kernel exceeds source");
-  size_t ramdisk_start = align((size_t)page + kernel_size, page);
-  require(ramdisk_size > 0 && ramdisk_size <= MAX_RAMDISK && ramdisk_start + ramdisk_size <= image->size,
-          "ramdisk exceeds source");
-  size_t consumed = 0;
-  struct blob kernel = gunzip(data + page, kernel_size, &consumed);
-  require(consumed <= kernel_size, "gzip consumed more than the kernel area");
-  size_t dtb_offset_in_source = page + consumed;
-  size_t dtb_size = kernel_size - consumed;
-  require(dtb_size >= 40 && dtb_size <= MAX_DTB, "DTB size is invalid");
-  const unsigned char *dtb = data + dtb_offset_in_source;
-  require(be32(dtb) == 0xd00dfeed && be32(dtb + 4) == dtb_size, "appended DTB is invalid");
-  const unsigned char *ramdisk = data + ramdisk_start;
-  require(!memcmp(ramdisk, "070701", 6) || !memcmp(ramdisk, "070702", 6), "ramdisk is not a cpio archive");
+  require(dtb_size >= 40 && dtb_size <= MAX_DTB && be32(dtb) == 0xd00dfeed &&
+          be32(dtb+4) == dtb_size, "invalid DTB");
   require(kernel.size >= 64 && (!memcmp(kernel.data + 56, "ARM\x64", 4) || !memcmp(kernel.data + 56, "ARMd", 4)),
           "kernel is not an AArch64 Image");
   uint64_t kernel_offset = le64(kernel.data + 8), kernel_span = le64(kernel.data + 16);
@@ -465,17 +484,19 @@ static struct blob make_boot_payload(const struct blob *image) {
   put64(payload + 64, dtb_size);
   put64(payload + 72, kernel_offset);
   put64(payload + 80, kernel_span);
-  put32(payload + 88, kernel_addr);
-  put32(payload + 92, ramdisk_addr);
-  put32(payload + 96, tags_addr);
-  put32(payload + 100, page);
+  put32(payload + 88, cmdline ? 0 : le32(data + 12));
+  put32(payload + 92, cmdline ? 0 : le32(data + 20));
+  put32(payload + 96, cmdline ? 0 : le32(data + 32));
+  put32(payload + 100, PAGE);
   unsigned char hash[32];
   sha256(hash, kernel.data, kernel.size); memcpy(payload + 104, hash, 32);
   sha256(hash, kernel.data, kernel.size); memcpy(payload + 136, hash, 32);
   sha256(hash, ramdisk, ramdisk_size); memcpy(payload + 168, hash, 32);
   sha256(hash, dtb, dtb_size); memcpy(payload + 200, hash, 32);
   sha256(hash, data, image->size); memcpy(payload + 232, hash, 32);
-  copy_cmdline(payload + 264, 1536, data);
+  if (cmdline) {
+    store_cmdline(payload, cmdline, strlen(cmdline));
+  } else copy_cmdline(payload + 264, 1536, data);
   memcpy(payload + AUX_HEADER, kernel.data, kernel.size);
   memcpy(payload + ramdisk_offset, ramdisk, ramdisk_size);
   memcpy(payload + dtb_offset, dtb, dtb_size);
@@ -484,14 +505,65 @@ static struct blob make_boot_payload(const struct blob *image) {
   return result;
 }
 
+static struct blob make_boot_payload(const struct blob *image) {
+  const unsigned char *data = image->data;
+  require(image->size >= 2048 && !memcmp(data, "ANDROID!", 8), "source is not an Android boot image");
+  uint32_t kernel_size = le32(data + 8);
+  uint32_t ramdisk_size = le32(data + 16);
+  uint32_t second_size = le32(data + 24);
+  uint32_t page = le32(data + 36);
+  uint32_t version = le32(data + 40);
+  require(version == 0 && second_size == 0 && page == PAGE, "only Android boot v0 page 2048 is supported");
+  require(kernel_size > 0 && kernel_size <= MAX_KERNEL && kernel_size <= image->size - page, "kernel exceeds source");
+  size_t ramdisk_start = align((size_t)page + kernel_size, page);
+  require(ramdisk_size <= MAX_RAMDISK && ramdisk_start + ramdisk_size <= image->size,
+          "ramdisk exceeds source");
+  size_t consumed = 0;
+  struct blob kernel = gunzip(data + page, kernel_size, &consumed);
+  require(consumed <= kernel_size, "gzip consumed more than the kernel area");
+  size_t dtb_offset_in_source = page + consumed;
+  size_t dtb_size = kernel_size - consumed;
+  require(dtb_size >= 40 && dtb_size <= MAX_DTB, "DTB size is invalid");
+  const unsigned char *dtb = data + dtb_offset_in_source;
+  require(be32(dtb) == 0xd00dfeed && be32(dtb + 4) == dtb_size, "appended DTB is invalid");
+  const unsigned char *ramdisk = data + ramdisk_start;
+  if (!ramdisk_size) {
+    char args[AUX_CMDLINE_BUFFER_BYTES];
+    snprintf(args, sizeof(args), "%.512s%s%.1024s", (const char *)data + 64,
+             data[608] ? " " : "", (const char *)data + 608);
+    return pack_parts(image, kernel, ramdisk, 0, dtb, dtb_size, args);
+  }
+  require(ramdisk_size >= 6 && (!memcmp(ramdisk, "070701", 6) || !memcmp(ramdisk, "070702", 6)),
+          "ramdisk is not a cpio archive");
+  return pack_parts(image, kernel, ramdisk, ramdisk_size, dtb, dtb_size, NULL);
+}
+
+static struct blob apk_payload(const struct blob *image, const char *path, const char *cmdline) {
+  // The APK kernel has a built-in initramfs. Supply only a newc trailer to the full loader.
+  unsigned char initrd[124] = {0};
+  memset(initrd, '0', 110);
+  memcpy(initrd, "070701", 6);
+  initrd[45] = '1';
+  initrd[101] = 'b';
+  memcpy(initrd + 110, "TRAILER!!!", 10);
+  struct blob dtb = read_file(path);
+  struct blob result = pack_parts(image, load_apk_kernel(image), initrd, sizeof(initrd),
+                                  dtb.data, dtb.size, cmdline);
+  free(dtb.data);
+  return result;
+}
+
 int main(int argc, char **argv) {
-  if (argc != 5 || strcmp(argv[1], "generate")) {
-    fprintf(stderr, "usage: piano-auxos-efi generate SOURCE TEMPLATE OUTPUT\n");
+  if ((argc != 5 && argc != 7) || strcmp(argv[1], "generate")) {
+    fprintf(stderr, "usage: piano-auxos-efi generate SOURCE TEMPLATE OUTPUT [DTB CMDLINE | --extra-cmdline TEXT]\n");
     return 2;
   }
   struct blob image = read_file(argv[2]);
   int single_file = image.size >= 4 && !memcmp(image.data, "PK\x03\x04", 4);
-  if (single_file) {
+  int extra_cmdline = argc == 7 && !strcmp(argv[5], "--extra-cmdline");
+  require(argc == 5 || (single_file ? !extra_cmdline : extra_cmdline),
+          "use DTB CMDLINE for APK or --extra-cmdline for a boot image");
+  if (single_file && argc == 5) {
     struct blob kernel = load_apk_kernel(&image);
     write_file(argv[4], kernel.data, kernel.size);
     unsigned char digest[32];
@@ -505,7 +577,22 @@ int main(int argc, char **argv) {
     return 0;
   }
   struct blob template_blob = read_file(argv[3]);
-  struct blob payload = make_boot_payload(&image);
+  struct blob payload;
+  if (single_file) {
+    payload = apk_payload(&image, argv[5], argv[6]);
+  } else {
+    payload = make_boot_payload(&image);
+  }
+  if (extra_cmdline) {
+    require(payload.size >= AUX_HEADER &&
+            strnlen((const char *)payload.data + 264, 1536) < 1536,
+            "invalid base command line");
+    char merged[AUX_CMDLINE_BUFFER_BYTES];
+    size_t used = append_unique_words(merged, 0, sizeof(merged),
+      (const char *)payload.data + 264);
+    used = append_unique_words(merged, used, sizeof(merged), argv[6]);
+    store_cmdline(payload.data, merged, used);
+  }
   struct blob output = append_payload(&template_blob, &payload);
   unsigned char digest[32];
   sha256(digest, output.data, output.size);
@@ -513,8 +600,8 @@ int main(int argc, char **argv) {
   for (size_t i = 0; i < 32; ++i) snprintf(hex + i * 2, 3, "%02x", digest[i]);
   write_file(argv[4], output.data, output.size);
   printf("{\"output\":\"%s\",\"bytes\":%zu,\"sha256\":\"%s\",\"payload_bytes\":%zu,"
-         "\"source_kind\":\"boot-v0\",\"single_file\":false,\"direct_efi\":false}\n",
-         argv[4], output.size, hex, payload.size);
+         "\"source_kind\":\"%s\",\"single_file\":false,\"direct_efi\":false}\n",
+         argv[4], output.size, hex, payload.size, single_file ? "apk" : "boot-v0");
   free(image.data); free(template_blob.data); free(payload.data); free(output.data);
   return 0;
 }

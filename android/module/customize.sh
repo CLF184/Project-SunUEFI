@@ -48,12 +48,24 @@ if [ -f "$MODPATH/installed-core.json" ]; then
   if [ -f "$state_output" ]; then
     mv -f "$state_output" "$MODPATH/install-state.json" ||
       abort "无法保存安装记录，请查看本次安装日志。"
+    if [ -f "$MODPATH/auxos/AuxiliaryOS.img" ]; then
+      ui_print "正在将 AuxOS 安装到 ESP。"
+      set_perm "$MODPATH/bin/piano-storage" 0 0 0755
+      set_perm "$MODPATH/bin/piano-auxos-efi" 0 0 0755
+      sh "$MODPATH/install-auxos.sh" --module-image || abort "ESP 版 AuxOS 安装失败，请查看上方具体错误。"
+    elif [ -f "$MODPATH/auxos/use-bundled" ]; then
+      ui_print "正在选择 BOOT 内置 AuxOS。"
+      "$repack" request --auxos bundled --boot-device "$bootdev" --active-slot "$slot" \
+        --rom-fingerprint "$rom_fingerprint" --boot-fingerprint "$boot_fingerprint" \
+        --policy "$MODPATH/policy.json" --installed-state "$MODPATH/install-state.json" --execute ||
+        abort "无法切换到 BOOT 内置 AuxOS。"
+    fi
   fi
   # Preserve the actual boot preference across module upgrades and later OTA
   # stock-BOOT replacement; the installer never infers it from a stale UI.
   if choice=$("$MODPATH/bin/piano-boot-request" status --device "$bootdev" 2>/dev/null); then
-    selected=$(printf '%s' "$choice" | sed -n 's/.*"target":\([0-3]\).*/\1/p')
-    case "$selected" in 0) preferred=android ;; 1) preferred=uefi ;; 2) preferred=linux ;; 3) preferred=setup ;; *) abort "启动选择格式无效。" ;; esac
+    selected=$(printf '%s' "$choice" | sed -n 's/.*"target":\([0-4]\).*/\1/p')
+    case "$selected" in 0) preferred=android ;; 1) preferred=uefi ;; 2) preferred=linux ;; 3) preferred=setup ;; 4) preferred=windows ;; *) abort "启动选择格式无效。" ;; esac
     printf '%s\n' "$preferred" > "$MODPATH/.preferred-target"
   fi
   rm -f "$work/current.json" "$work/status.json" "$work/adopt.log"

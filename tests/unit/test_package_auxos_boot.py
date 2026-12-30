@@ -10,12 +10,13 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 from analyze_capture import parse_fdt
-from build_auxos_efi import append_payload
-from package_auxos_boot import AUX_HEADER, MAX_DTB, MAX_RAMDISK, PAGE, compact
+from build_auxos_efi import append_payload, set_extra_cmdline
+from package_auxos_boot import AUX_HEADER, MAX_DTB, MAX_RAMDISK, PAGE, compact, compact_embedded
 
 
 def image(ramdisk_size=4090, dtb_size=64, kernel_size=4096):
@@ -157,6 +158,44 @@ class AuxiliaryOsPackagingTests(unittest.TestCase):
         self.assertEqual(payload[ramdisk_offset:ramdisk_offset + len(ramdisk)], ramdisk)
         self.assertEqual(payload[dtb_offset:dtb_offset + len(dtb)], dtb)
 
+    def test_extra_cmdline_is_stored_after_the_image_cmdline(self):
+        source, _, _, _ = image()
+        payload, _ = self.convert(source)
+        extra = (" androidboot.bootdevice=1d84000.ufshc console=ttyMSM0 "
+                 "androidboot.boot_devices=soc/1d84000.ufshc")
+        updated = set_extra_cmdline(payload, extra)
+        self.assertEqual(updated[264:].split(b"\0", 1)[0],
+                         b"console=ttyMSM0 panic=0 reboot_timeout=0 "
+                         b"androidboot.bootdevice=1d84000.ufshc "
+                         b"androidboot.boot_devices=soc/1d84000.ufshc")
+        self.assertEqual(updated[1800:].split(b"\0", 1)[0], b"")
+
+    def test_extra_cmdline_spans_both_fields_up_to_combined_limit(self):
+        source, _, _, _ = image()
+        payload, _ = self.convert(source)
+        base = payload[264:1800].split(b"\0", 1)[0]
+        def long_extra(total):
+            remaining = total - len(base)
+            tokens = []
+            while remaining > 62:
+                tokens.append(f"t{len(tokens):02d}".ljust(60, "x").encode())
+                remaining -= 61
+            tokens.append((f"z{len(tokens):02d}" + "y" * 60)[:remaining - 1].encode())
+            return " " + b" ".join(tokens).decode()
+
+        merged = set_extra_cmdline(payload, long_extra(2046))
+        first = merged[264:1800].split(b"\0", 1)[0]
+        second = merged[1800:2312].split(b"\0", 1)[0]
+        self.assertEqual(len(first), 1535)
+        self.assertEqual(merged[1799], 0)
+        self.assertEqual(merged[2311], 0)
+        self.assertTrue(second)
+        combined = first + second
+        self.assertEqual(len(combined), 1536 + 512 - 2)
+        self.assertTrue(combined.startswith(base + b" "))
+        with self.assertRaisesRegex(ValueError, "too long"):
+            set_extra_cmdline(payload, long_extra(2047))
+
     def test_payload_replaces_reboot_settings_from_both_cmdline_fields(self):
         source, _, _, _ = image()
         source = bytearray(source)
@@ -169,6 +208,30 @@ class AuxiliaryOsPackagingTests(unittest.TestCase):
         self.assertEqual(payload[264:].split(b"\0", 1)[0],
                          b'console=ttyMSM0 panic_on_warn=1 label="USB  panic=3 mode" '
                          b'usb_gadget_functions=adb panic=0 reboot_timeout=0')
+
+    def test_boot_embedded_payload_uses_lzma_and_keeps_original_cmdline(self):
+        source, kernel, ramdisk, dtb = image()
+        packed = b"LZMA-TEST-PAYLOAD" * 16
+        def run(command, **kwargs):
+            self.assertEqual(command[1:3], ["-e", "-o"])
+            Path(command[3]).write_bytes(packed)
+            return subprocess.CompletedProcess(command, 0, stderr=b"")
+        with tempfile.TemporaryDirectory(prefix="auxos-embedded-") as temporary:
+            path = Path(temporary) / "source.img"
+            path.write_bytes(source)
+            with mock.patch("package_auxos_boot.subprocess.run", side_effect=run):
+                payload, record = compact_embedded(path, Path("fake-lzma"))
+        version, header, kernel_bytes, packed_bytes, ramdisk_offset, ramdisk_bytes, \
+            dtb_offset, dtb_bytes, kernel_offset, kernel_span, _, _, _, page = \
+            struct.unpack_from("<IIQQQQQQQQIIII", payload, 16)
+        self.assertEqual((version, header, page), (1, AUX_HEADER, PAGE))
+        self.assertEqual((kernel_bytes, packed_bytes), (len(kernel), len(packed)))
+        self.assertEqual((kernel_offset, kernel_span), (0, len(kernel)))
+        self.assertEqual((ramdisk_offset, ramdisk_bytes), (record["ramdisk_offset"], len(ramdisk)))
+        self.assertEqual((dtb_offset, dtb_bytes), (record["dtb_offset"], len(dtb)))
+        self.assertEqual(payload[136:168], hashlib.sha256(packed).digest())
+        self.assertEqual(payload[AUX_HEADER:AUX_HEADER + len(packed)], packed)
+        self.assertEqual(payload[264:].split(b"\0", 1)[0], b"console=ttyMSM0")
 
     def test_append_payload_keeps_section_mapped(self):
         source, _, _, _ = image()
@@ -235,10 +298,14 @@ class AuxiliaryOsPackagingTests(unittest.TestCase):
         self.assertIn(
             b"auxos_cmdline='loglevel=6 panic=30 qcom_scm.download_mode=mini "
             b"usb_gadget_functions=adb display_no_firmware_fb'", script)
-        self.assertIn(b'cp "$dtb" "$mnt/dtb.dtb"', script)
-        self.assertIn(b'cp "$tmp/cmdline.txt" "$mnt/cmdline.txt"', script)
+        self.assertIn(b'set -- "$@" "$dtb" "$auxos_cmdline"', script)
+        self.assertIn(b'set -- "$@" --extra-cmdline "$auxos_extra"', script)
+        self.assertNotIn(b"display_no_firmware_fb", script.split(b"auxos_extra=", 1)[1])
+        self.assertIn(b'result=$("$tool" "$@")', script)
+        self.assertNotIn(b'"$mnt/dtb.dtb"', script)
         self.assertIn(b'piano_auxos_clean_runtime_fdt "$dtb"', script)
         self.assertIn(b'piano_auxos_runtime_cmdline "$auxos_cmdline"', script)
+        self.assertIn(b"piano_auxos_runtime_cmdline ''", script)
 
     def test_runtime_fdt_cleanup_drops_stale_chosen_properties(self):
         with tempfile.TemporaryDirectory(prefix="auxos-fdt-") as temporary:
@@ -264,19 +331,85 @@ class AuxiliaryOsPackagingTests(unittest.TestCase):
             common.write_bytes((ROOT / "android/module/common.sh").read_bytes().replace(b"\r\n", b"\n"))
             proc = root / "cmdline"
             proc.write_text(
-                "foo=1 androidboot.slot_suffix=_b androidboot.serialno=194ed9db "
-                "msm_drm.dsi_display0=qcom,mdss_dsi_p81_42_02_0a_dualdsi_dsc_vid: bar=2\n",
+                "loglevel=6 panic=10 androidboot.verifiedbootstate=orange "
+                "androidboot.vbmeta.digest=abc bootinfo.pureason=0x80081 "
+                "hwid.hwid_value=589824 androidboot.bootdevice=1d84000.ufshc "
+                "androidboot.fstab_suffix=default "
+                "androidboot.boot_devices=soc/1d84000.ufshc "
+                "androidboot.serialno=194ed9db androidboot.baseband=apq "
+                "msm_drm.dsi_display0=qcom,mdss_dsi_p81_42_02_0a_dualdsi_dsc_vid: "
+                "androidboot.selinux=permissive androidboot.slot_suffix=_b "
+                "rootwait ro init=/init androidboot.dtbo_idx=0 "
+                "boottime.ablt=19310 mtdoops.boot_index=1130 "
+                "bootmonitor.blackbox=1001 androidboot.vbmeta.digest=abc\n",
                 encoding="utf-8")
             result = subprocess.run(
                 ["sh", "-c", '. "$1"; piano_auxos_runtime_cmdline "$2" "$3" "$4" "$5"',
-                 "fixture", str(common), "loglevel=6 panic=30", "", "", str(proc)],
+                 "fixture", str(common), "loglevel=6 panic=30 qcom_scm.download_mode=mini",
+                 "", "", str(proc)],
                 text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
+            tokens = result.stdout.strip().split()
             self.assertEqual(
-                result.stdout.strip(),
-                "loglevel=6 panic=30 androidboot.slot_suffix=_b "
-                "androidboot.serialno=194ed9db "
-                "msm_drm.dsi_display0=qcom,mdss_dsi_p81_42_02_0a_dualdsi_dsc_vid:")
+                tokens[:3],
+                ["loglevel=6", "panic=30", "qcom_scm.download_mode=mini"])
+            self.assertNotIn("panic=10", tokens)
+            for expected in (
+                    "androidboot.verifiedbootstate=orange",
+                    "androidboot.keymaster=1",
+                    "androidboot.vbmeta.device=PARTUUID=22d93361-266c-8d4c-bc42-3fd635e6a008",
+                    "androidboot.vbmeta.digest=abc",
+                    "androidboot.hwversion=9.9.0",
+                    "androidboot.hwc=CN",
+                    "androidboot.hwlevel=MP",
+                    "androidboot.panel_build_id=Pff",
+                    "androidboot.display_ap_spr=0",
+                    "androidboot.ori=01",
+                    "androidboot.baseband=apq",
+                    "androidboot.fstab_suffix=default",
+                    "androidboot.bootdevice=1d84000.ufshc",
+                    "androidboot.boot_devices=soc/1d84000.ufshc",
+                    "androidboot.serialno=194ed9db",
+                    "androidboot.slot_suffix=_b",
+                    "androidboot.dtbo_idx=0",
+                    "androidboot.dtb_idx=0",
+                    "androidboot.force_normal_boot=1",
+                    "debug_ext.initrd_size=0",
+                    "bootinfo.pureason=0x80081",
+                    "bootinfo.pdreason=0x2",
+                    "hwid.hwid_value=589824",
+                    "boottime.ablt=19310",
+                    "mtdoops.boot_index=1130",
+                    "msm_drm.dsi_display0=qcom,mdss_dsi_p81_42_02_0a_dualdsi_dsc_vid:",
+                    "msm_drm.oled_wp=927c7b",
+                    "msm_drm.panel_build_id=Pff",
+                    "msm_drm.debugpolicy=0x20",
+                    "msm_kgsl.preempt_enable=0",
+                    "rootwait", "ro", "init=/init",
+                    "log_buf_len=2M", "console=ttynull",
+                    "mtdoops.mtddev=0",
+                    "mca_log.charge_boot_mode=0",
+                    "bootmonitor.blackbox=1001"):
+                self.assertIn(expected, tokens)
+            proc.write_text(
+                "stack_depot_disable=on kvm-arm.mode=protected other=1\n",
+                encoding="utf-8")
+            fallback = subprocess.run(
+                ["sh", "-c", '. "$1"; piano_auxos_runtime_cmdline "$2" "$3" "$4" "$5"',
+                 "fixture", str(common), "loglevel=6", "_b", "194ed9db", str(proc)],
+                text=True, capture_output=True)
+            self.assertEqual(fallback.returncode, 0, fallback.stderr)
+            tokens = fallback.stdout.strip().split()
+            self.assertEqual(tokens[0], "loglevel=6")
+            for excluded in ("other=1", "stack_depot_disable=on",
+                             "kvm-arm.mode=protected"):
+                self.assertNotIn(excluded, tokens)
+            for expected in (
+                    "androidboot.slot_suffix=_b",
+                    "androidboot.serialno=194ed9db",
+                    "androidboot.verifiedbootstate=orange",
+                    "androidboot.vbmeta.digest=514c8c6c06a89b3d4cacbc976abbbd39aa45b8123a69127f701d1e60386fedc7"):
+                self.assertIn(expected, tokens)
 
 
 if __name__ == "__main__":

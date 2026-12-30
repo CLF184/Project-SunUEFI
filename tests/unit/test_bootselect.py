@@ -69,7 +69,8 @@ class BootSelectTests(unittest.TestCase):
         cls.lib.PianoBootSelectMetadataValid.argtypes = [ctypes.POINTER(Meta), ctypes.c_uint64]
         cls.lib.PianoBootSelectRecoveryLayout.argtypes = [ctypes.POINTER(Meta)] + [ctypes.c_uint64] * 6
         cls.lib.PianoBootSelectEntry.argtypes = [ctypes.POINTER(Meta), ctypes.c_void_p, ctypes.c_uint64,
-                                                 ctypes.c_uint64, ctypes.POINTER(ctypes.c_uint)]
+                                                 ctypes.c_uint64, ctypes.POINTER(ctypes.c_uint),
+                                                 ctypes.POINTER(ctypes.c_uint)]
 
     @classmethod
     def tearDownClass(cls):
@@ -113,6 +114,8 @@ class BootSelectTests(unittest.TestCase):
         libc = ctypes.CDLL(None)
         libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_long]
         libc.mmap.restype = ctypes.c_void_p
+        libc.memmove.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t]
+        libc.memset.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_size_t]
         base, tree = 0xA8000000, 0xB5000000
         first = libc.mmap(base, 0x10000, 3, 0x100022, -1, 0)
         second = libc.mmap(tree, 0x1000, 3, 0x100022, -1, 0)
@@ -130,22 +133,41 @@ class BootSelectTests(unittest.TestCase):
             for stock_mode in ('normal', 'recovery'):
                 data = dtb(('bootmonitor.bootmode='+stock_mode+'\0').encode())
                 ctypes.memmove(tree, data, len(data))
-                self.assertEqual(self.lib.PianoBootSelectEntry(ctypes.byref(m), tree, base, 0x4000, None), 0)
+                self.assertEqual(self.lib.PianoBootSelectEntry(ctypes.byref(m), tree, base, 0x4000, None, None), 0)
             # Normal mode still follows the highest valid persistent request.
             data = dtb(b'bootmonitor.bootmode=normal\0')
             ctypes.memmove(tree, data, len(data))
             ctypes.memmove(base+0x3000, page(1, 3), 64)
             theme = ctypes.c_uint(7)
             self.assertEqual(self.lib.PianoBootSelectEntry(ctypes.byref(m), tree, base, 0x4000,
-                                                           ctypes.byref(theme)), 3)
+                                                           ctypes.byref(theme), None), 3)
             self.assertEqual(theme.value, 0)
+            block = bytearray(4096)
+            request = bytearray(struct.pack('<16sIIQII16s8s', b'SUNUEFI-NEXTv1', 1, 64,
+                                            1, 4, 0, bytes(m.sha)[:16], bytes(8)))
+            struct.pack_into('<I', request, 36, zlib.crc32(request))
+            block[:64] = request
+            side = bytearray(struct.pack('<16sIIQII16s8s', b'SUNUEFI-THEME1', 1, 64,
+                                         1, 1, 0, bytes(m.sha)[:16], bytes(8)))
+            struct.pack_into('<I', side, 56, 1)
+            struct.pack_into('<I', side, 36, zlib.crc32(side))
+            block[128:192] = side
+            ctypes.memmove(base+0x2000, bytes(block), len(block))
+            ctypes.memmove(base+0x3000, bytes(block), len(block))
+            theme, flags = ctypes.c_uint(7), ctypes.c_uint(7)
+            self.assertEqual(self.lib.PianoBootSelectEntry(ctypes.byref(m), tree, base, 0x4000,
+                                                           ctypes.byref(theme), ctypes.byref(flags)), 4)
+            self.assertEqual((theme.value, flags.value), (1, 1))
+            ctypes.memmove(base+0x2000, page(0, 0), 64)
+            ctypes.memset(base+0x2000+128, 0, 64)
+            ctypes.memset(base+0x3000+128, 0, 64)
             ctypes.memmove(base+0x3000, page(1, 2), 64)
-            self.assertEqual(self.lib.PianoBootSelectEntry(ctypes.byref(m), tree, base, 0x4000, None), 2)
+            self.assertEqual(self.lib.PianoBootSelectEntry(ctypes.byref(m), tree, base, 0x4000, None, None), 2)
             # Stock Recovery wins over that same valid NEXT2, without changing it.
             saved = ctypes.string_at(base+0x2000, 0x2000)
             data = dtb(b'bootmonitor.bootmode=recovery sunuefi.boot=uefi\0')
             ctypes.memmove(tree, data, len(data))
-            self.assertEqual(self.lib.PianoBootSelectEntry(ctypes.byref(m), tree, base, 0x4000, None), 0)
+            self.assertEqual(self.lib.PianoBootSelectEntry(ctypes.byref(m), tree, base, 0x4000, None, None), 0)
             self.assertEqual(ctypes.string_at(base+0x2000, 0x2000), saved)
 
             # Charger boot goes straight to the stock entry even when a valid
@@ -158,7 +180,7 @@ class BootSelectTests(unittest.TestCase):
                 before_pages = ctypes.string_at(base+0x2000, 0x2000)
                 before_tree = ctypes.string_at(tree, len(data))
                 with self.subTest(charging_target=target):
-                    self.assertEqual(self.lib.PianoBootSelectEntry(ctypes.byref(m), tree, base, 0x4000, None), 0)
+                    self.assertEqual(self.lib.PianoBootSelectEntry(ctypes.byref(m), tree, base, 0x4000, None, None), 0)
                     self.assertEqual(ctypes.string_at(base+0x2000, 0x2000), before_pages)
                     self.assertEqual(ctypes.string_at(tree, len(data)), before_tree)
 
@@ -172,13 +194,13 @@ class BootSelectTests(unittest.TestCase):
                          dtb(b'bootmonitor.bootmode=poweroff_cg\0', duplicate=True)):
                 ctypes.memmove(tree, data, len(data))
                 with self.subTest(charging_arguments=data):
-                    self.assertEqual(self.lib.PianoBootSelectEntry(ctypes.byref(m), tree, base, 0x4000, None), 3)
+                    self.assertEqual(self.lib.PianoBootSelectEntry(ctypes.byref(m), tree, base, 0x4000, None, None), 3)
             ctypes.memmove(base+0x2000, saved, len(saved))
 
             data = dtb(b'bootmonitor.bootmode=normal\0')
             ctypes.memmove(tree, data, len(data))
             ctypes.memmove(base+0x2000, page(2, 0), 64)
-            self.assertEqual(self.lib.PianoBootSelectEntry(ctypes.byref(m), tree, base, 0x4000, None), 0)
+            self.assertEqual(self.lib.PianoBootSelectEntry(ctypes.byref(m), tree, base, 0x4000, None, None), 0)
         finally:
             libc.munmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
             libc.munmap(first, 0x10000);libc.munmap(second, 0x1000)
@@ -439,9 +461,9 @@ rec_marker:
   cmp x11,x13
   b.ne fail
   ldp w8,w10,[x9,#16]
-  cmp w8,#3
+  cmp w8,#4
   b.ne fail
-  cmp w10,#72
+  cmp w10,#80
   b.ne fail
   ldr x8,[x9,#24]
   ldr x10,=app_payload
@@ -462,6 +484,9 @@ rec_marker:
   cmp x8,#1
   b.ne fail
   ldr x8,[x9,#64]
+  cmp x8,#0
+  b.ne fail
+  ldr x8,[x9,#72]
   cmp x8,#0
   b.ne fail
   adr x1,rec_message

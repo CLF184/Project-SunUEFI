@@ -45,7 +45,11 @@ EFI_STATUS PianoUsbControllerValidateStartupFailureProof(CONST VOID *Fdt,CONST P
 }
 EFI_STATUS PianoUsbControllerServiceStop(EFI_STATUS Reason,PIANO_USB_SERVICE_RETIRE_REPORT *Report){assert(Tpl==TPL_APPLICATION && !Policy.ProtocolInstalled && Reason==EFI_SUCCESS);record('U');*Report=UsbReport;return UsbStatus;}
 EFI_STATUS PianoDwc3ConsumeBootAction(PIANO_FB_BOOT_ACTION *Action){assert(Calls && Order[Calls-1]=='U');record('B');*Action=BootAction;return TakeStatus;}
-EFI_STATUS PianoUsbControllerMakeRetiredUsbProof(CONST VOID *Fdt,PIANO_SMMU_RETIRED_USB_PROOF *Proof){assert(Fdt==(VOID *)0x123 && Tpl==TPL_APPLICATION && UsbStatus==EFI_SUCCESS && UsbReport.Clean);record('R');Proof->Valid=ProofValid;return ProofStatus;}
+EFI_STATUS PianoUsbControllerMakeRetiredUsbProof(CONST VOID *Fdt,PIANO_SMMU_RETIRED_USB_PROOF *Proof){assert(Fdt==(VOID *)0x123 && Tpl==TPL_APPLICATION && UsbStatus==EFI_SUCCESS && UsbReport.Clean);record('R');Proof->Valid=ProofValid;
+  Proof->Execution.Kind=UsbReport.PhyRetained?PIANO_USB_RETIRE_HANDOFF_RETAINED:PIANO_USB_RETIRE_RUNNING;
+  Proof->Execution.PhyRetained=UsbReport.PhyRetained;Proof->Execution.ClocksReleased=UsbReport.ClocksReleased;
+  Proof->Execution.GdscReleased=!UsbReport.PhyRetained;Proof->Execution.ClockReleaseMask=UsbReport.ClockReleaseMask;
+  return ProofStatus;}
 static EFI_STATUS ready(VOID *Context){assert(Context==(VOID *)0x456 && BridgeLive && Tpl==TPL_APPLICATION);return EFI_SUCCESS;}
 static EFI_STATUS info(VOID *Context,CONST CHAR8 *Name,PIANO_FB_PARTITION_INFO *Result){(void)Context;(void)Name;(void)Result;assert(!"manager must not read partition metadata");return EFI_UNSUPPORTED;}
 static EFI_STATUS read_blocks(VOID *Context,CONST PIANO_FB_PARTITION_INFO *Info,UINT64 Lba,UINTN Bytes,VOID *Buffer){(void)Context;(void)Info;(void)Lba;(void)Bytes;(void)Buffer;assert(!"manager must not issue UFS I/O");return EFI_UNSUPPORTED;}
@@ -242,6 +246,18 @@ int main(void) {
   assert(PianoProductOwnersRetire(&Owners)==EFI_SUCCESS&&Owners.Report.AllowedAction==PianoUsbServiceActionBoot&&Owners.Report.Clean);
   assert(!strcmp(Order,"PURXApsIDM")&&!Owners.Report.BootActionConsumed&&!Owners.Report.Boot.Token&&!Owners.Report.Boot.Context&&!Requests);
   assert(Owners.Report.FileContext==(VOID *)0x701&&Owners.Report.FileToken==(VOID *)0x702&&Owners.Report.RetiredMask==(PIANO_OWNER_SUPPORTED_MASK&~(PIANO_OWNER_POGO|PIANO_OWNER_TOUCH|PIANO_OWNER_GPI)));Cases++;
+  // AuxOS EFI handoff may retain the USB PHY/clocks only through the matching
+  // evidence kind; ordinary file/UI/restart retirement still requires release.
+  fresh();with_display();
+  UsbReport.PhyRetained=TRUE;UsbReport.ClocksReleased=FALSE;UsbReport.ClockReleaseMask=0;
+  assert(PianoProductOwnersInitialize(&Owners,&Config)==EFI_SUCCESS);
+  Policy.RequestedCoreAction=PianoUsbServiceActionBoot;
+  assert(PianoProductOwnersRequestEfiBoot(&Owners,(VOID *)0x801,(VOID *)0x802)==EFI_SUCCESS);
+  assert(PianoProductOwnersRetire(&Owners)==EFI_SUCCESS&&Owners.Report.Clean&&Owners.Report.UsbStopped&&
+    Owners.Report.Usb.PhyRetained&&!Owners.Report.Usb.ClocksReleased&&
+    Owners.UsbProof.Execution.Kind==PIANO_USB_RETIRE_HANDOFF_RETAINED&&
+    PianoProductOwnersUsbRetired(&Owners));
+  assert(Owners.Report.Origin==PianoProductRequestEfi&&!Owners.Report.BootActionConsumed&&!Owners.Report.FileToken);Cases++;
   for(UINTN I=0;I<3;++I){fresh();assert(PianoProductOwnersInitialize(&Owners,&Config)==EFI_SUCCESS);Policy.RequestedCoreAction=PianoUsbServiceActionBoot;
     assert(PianoProductOwnersRequestFileBoot(&Owners,(VOID *)0x701,(VOID *)0x702)==EFI_SUCCESS);
     if(I==0)Policy.RequestedCoreAction=PianoUsbServiceActionNone;

@@ -21,7 +21,7 @@ static const unsigned char theme_magic[16] = "SUNUEFI-THEME1";
 struct record {
   int valid;
   uint64_t sequence;
-  uint32_t target, theme;
+  uint32_t target, theme, flags;
   unsigned char page[PAGE];
 };
 static uint32_t le32(const unsigned char *p) {
@@ -144,15 +144,16 @@ static void read_record(struct record *r, const unsigned char generation[16]) {
     const unsigned char *q = p + PIANO_BOOT_REQUEST_THEME_OFFSET;
     unsigned present = 0, side_reserved = 0;
     for (unsigned i = 0; i < 64; i++) present |= q[i];
-    for (unsigned i = 56; i < 64; i++) side_reserved |= q[i];
+    for (unsigned i = 60; i < 64; i++) side_reserved |= q[i];
     if (present) {
       if (memcmp(q, theme_magic, 16) || le32(q + 16) != 1 || le32(q + 20) != 64 ||
           le64(q + 24) != r->sequence || le32(q + 32) > PIANO_BOOT_REQUEST_THEME_DARK ||
+          le32(q + 56) > PIANO_BOOT_REQUEST_FLAG_AUXOS_INSTALLED ||
           memcmp(q + 40, generation, 16) || side_reserved ||
           le32(q + 36) != PianoBootRequestCrc32(q)) {
         r->valid = 0;
       } else {
-        r->theme = le32(q + 32);
+        r->theme = le32(q + 32); r->flags = le32(q + 56);
       }
     }
   }
@@ -236,6 +237,7 @@ int main(int argc, char **argv) {
   uint64_t sequence = records[current].sequence;
   uint32_t chosen = records[current].target;
   uint32_t theme = records[current].theme;
+  uint32_t flags = records[current].flags;
   int result = 0;
   if (writing && (!strcmp(action, "set") || chosen)) {
     if (sequence == UINT64_MAX) {
@@ -262,6 +264,7 @@ int main(int argc, char **argv) {
     put64(side + 24, sequence + 1);
     put32(side + 32, theme);
     memcpy(side + 40, generation, 16);
+    put32(side + 56, flags);
     put32(side + 36, PianoBootRequestCrc32(side));
     int ro = 0, restore = 0;
     if (S_ISBLK(info.st_mode)) {

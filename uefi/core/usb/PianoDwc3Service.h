@@ -24,6 +24,7 @@ typedef struct {
   // Read saved RAM state only; do not pump services, probe hardware or change
   // boot readiness. Send queues a complete Fastboot INFO frame (64 bytes max).
   EFI_STATUS (*ReportStatus)(VOID *Context,PIANO_FB_SEND Send,VOID *SendContext);
+  BOOLEAN (*KeepPhyAwake)(VOID);
 } PIANO_DWC3_SERVICE_CONFIG;
 typedef enum {
   PianoUsbServiceOff=0,PianoUsbServiceListening,PianoUsbServiceStopRequested,

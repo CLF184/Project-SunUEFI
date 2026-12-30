@@ -7,6 +7,7 @@ import re
 import shutil
 import struct
 import subprocess
+import tempfile
 import zipfile
 import zlib
 from pathlib import Path
@@ -190,7 +191,7 @@ def _compact_boot(data):
     if ramdisk_size > MAX_RAMDISK:
         raise ValueError("AuxiliaryOS ramdisk exceeds the loader limit")
     ramdisk = data[ramdisk_start:ramdisk_start + ramdisk_size]
-    if ramdisk[:6] not in (b"070701", b"070702"):
+    if ramdisk and ramdisk[:6] not in (b"070701", b"070702"):
         raise ValueError("AuxiliaryOS ramdisk is not a raw cpio archive")
 
     # The ESP has enough room for the raw Image. Keeping it uncompressed lets
@@ -238,6 +239,8 @@ def _compact_boot(data):
     options = (token for token in tokens if not token.startswith(reboot_options))
     # AuxOS processes options in order, including those after a quoted space.
     combined_cmdline = b" ".join((*options, b"panic=0", b"reboot_timeout=0"))
+    if not ramdisk:
+        combined_cmdline = (cmdline + b" " + extra_cmdline).strip()
     if len(combined_cmdline) >= 1536:
         raise ValueError("AuxiliaryOS command line exceeds payload header")
     header[264:264 + len(combined_cmdline)] = combined_cmdline
@@ -273,3 +276,122 @@ def compact(source):
     if data[:4] in (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"):
         return _compact_apk(data)
     return _compact_boot(data)
+
+
+def compact_embedded(source, compressor):
+    """Build the LZMA SUNUEFI-AUXv1 payload embedded in the product BOOT APPv2."""
+    data = source.read_bytes()
+    if len(data) < V0_HEADER or data[:8] != b"ANDROID!":
+        raise ValueError("Source is not an Android boot image")
+    kernel_size, kernel_addr, ramdisk_size, ramdisk_addr, second_size = struct.unpack_from(
+        "<5I", data, 8
+    )
+    second_addr, tags_addr, page, version, os_version = struct.unpack_from("<5I", data, 28)
+    if version != 0 or second_size != 0 or page != PAGE:
+        raise ValueError("Only the Piano AuxiliaryOS Android boot v0 layout is accepted")
+    kernel_end = page + kernel_size
+    ramdisk_start = align(kernel_end, page)
+    if ramdisk_start > len(data) or ramdisk_size > len(data) - ramdisk_start:
+        raise ValueError("AuxiliaryOS kernel or ramdisk exceeds the source image")
+    compressed = data[page:kernel_end]
+    decoder = zlib.decompressobj(wbits=31)
+    kernel = decoder.decompress(compressed, MAX_KERNEL + 1) + decoder.flush()
+    if len(kernel) > MAX_KERNEL or not decoder.eof:
+        raise ValueError("AuxiliaryOS gzip kernel is incomplete or exceeds the kernel limit")
+    dtb = decoder.unused_data
+    if len(dtb) < 40 or len(dtb) > MAX_DTB:
+        raise ValueError("AuxiliaryOS appended DTB exceeds the loader limit")
+    fdt_bytes(dtb)
+    if len(kernel) < 64 or kernel[56:60] not in (b"ARMd", b"ARM\x64"):
+        raise ValueError("AuxiliaryOS kernel is not an AArch64 Image")
+    kernel_offset, kernel_span = struct.unpack_from("<QQ", kernel, 8)
+    if kernel_offset % 4096 or kernel_span < len(kernel) or kernel_span > 0x10000000:
+        raise ValueError("Unsupported AuxiliaryOS kernel placement or span")
+    if ramdisk_size > MAX_RAMDISK:
+        raise ValueError("AuxiliaryOS ramdisk exceeds the loader limit")
+    ramdisk = data[ramdisk_start:ramdisk_start + ramdisk_size]
+    if ramdisk and ramdisk[:6] not in (b"070701", b"070702"):
+        raise ValueError("AuxiliaryOS ramdisk is not a raw cpio archive")
+
+    with tempfile.TemporaryDirectory(prefix="auxos-lzma-") as temp:
+        temp = Path(temp)
+        raw = temp / "kernel.raw"
+        packed = temp / "kernel.lzma"
+        raw.write_bytes(kernel)
+        result = subprocess.run(
+            [str(compressor), "-e", "-o", str(packed), str(raw)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+        if result.returncode != 0:
+            raise ValueError(
+                "AuxOS LZMA compression failed: "
+                + result.stderr.decode(errors="replace").strip()
+            )
+        packed_data = packed.read_bytes()
+    if len(packed_data) < 13 or len(packed_data) >= len(kernel):
+        raise ValueError("Unexpected LZMA output size")
+
+    packed_offset = AUX_HEADER
+    ramdisk_offset = align(packed_offset + len(packed_data), AUX_ALIGN)
+    dtb_offset = align(ramdisk_offset + len(ramdisk), AUX_ALIGN)
+    body = bytearray(dtb_offset + len(dtb))
+    body[packed_offset:packed_offset + len(packed_data)] = packed_data
+    body[ramdisk_offset:ramdisk_offset + len(ramdisk)] = ramdisk
+    body[dtb_offset:dtb_offset + len(dtb)] = dtb
+
+    header = body[:AUX_HEADER]
+    header[:16] = AUX_MAGIC.ljust(16, b"\0")
+    struct.pack_into(
+        "<IIQQQQQQQQIIII",
+        header,
+        16,
+        1,
+        AUX_HEADER,
+        len(kernel),
+        len(packed_data),
+        ramdisk_offset,
+        len(ramdisk),
+        dtb_offset,
+        len(dtb),
+        kernel_offset,
+        kernel_span,
+        kernel_addr,
+        ramdisk_addr,
+        tags_addr,
+        page,
+    )
+    header[104:136] = hashlib.sha256(kernel).digest()
+    header[136:168] = hashlib.sha256(packed_data).digest()
+    header[168:200] = hashlib.sha256(ramdisk).digest()
+    header[200:232] = hashlib.sha256(dtb).digest()
+    header[232:264] = hashlib.sha256(data).digest()
+    cmdline = data[64:576].split(b"\0", 1)[0]
+    extra_cmdline = data[608:1632].split(b"\0", 1)[0]
+    combined_cmdline = cmdline + (b" " if cmdline and extra_cmdline else b"") + extra_cmdline
+    if len(combined_cmdline) >= 1536:
+        raise ValueError("AuxiliaryOS command line exceeds payload header")
+    header[264:264 + len(combined_cmdline)] = combined_cmdline
+    body[:AUX_HEADER] = header
+    return bytes(body), {
+        "format": "SUNUEFI-AUXv1",
+        "source_sha256": hashlib.sha256(data).hexdigest(),
+        "source_bytes": len(data),
+        "kernel_bytes": len(kernel),
+        "kernel_packed_bytes": len(packed_data),
+        "kernel_packed_sha256": hashlib.sha256(packed_data).hexdigest(),
+        "kernel_offset": kernel_offset,
+        "kernel_span": kernel_span,
+        "kernel_address": kernel_addr,
+        "ramdisk_bytes": len(ramdisk),
+        "ramdisk_offset": ramdisk_offset,
+        "ramdisk_sha256": hashlib.sha256(ramdisk).hexdigest(),
+        "dtb_bytes": len(dtb),
+        "dtb_offset": dtb_offset,
+        "dtb_sha256": hashlib.sha256(dtb).hexdigest(),
+        "payload_bytes": len(body),
+        "payload_sha256": hashlib.sha256(body).hexdigest(),
+        "compression": "EDK2-LZMA",
+        "full_auxiliaryos": True,
+    }

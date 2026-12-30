@@ -15,7 +15,7 @@ case "$operation" in
  save|reboot) [ "$#" -eq 2 ] || exit 2 ;;
 esac
 case "$operation" in
- save|reboot|reinstall|theme-set)
+ save|reboot|reinstall|theme-set|auxos-install)
   [ ! -d /data/adb/piano-sunuefi/storage/lock ] || {
    echo '存储操作正在进行，请完成后再更改启动设置或重启。' >&2; exit 1;
   } ;;
@@ -269,14 +269,6 @@ case "$operation" in
    fi
    exit 2
   }
-  [ "$target" != windows ] || piano_auxos_available || {
-   if [ "$?" -eq 1 ]; then
-    echo '未找到 ESP 上的 Windows 启动应用，请先在维护页安装 AuxOS。' >&2
-   else
-    echo '暂时无法读取 SunUEFI ESP，请检查存储状态后再试。' >&2
-   fi
-   exit 2
-  }
   "$repack" request --target "$target" --boot-device "$bootdev" --active-slot "$slot" \
    --rom-fingerprint "$rom_fingerprint" --boot-fingerprint "$boot_fingerprint" \
    --policy "$policy" --installed-state "$state" --execute
@@ -312,7 +304,7 @@ case "$operation" in
    # verification. Failed attempts retain their prepared record for diagnosis.
    mv -f "$next_state" "$state"
    previous=$(cat "$MODPATH/.preferred-target" 2>/dev/null || echo android)
-   case "$previous" in android|uefi|linux|setup) ;; *) previous=android ;; esac
+   case "$previous" in android|uefi|linux|setup|windows) ;; *) previous=android ;; esac
    "$repack" request --target "$previous" --boot-device "$bootdev" --active-slot "$slot" \
     --rom-fingerprint "$rom_fingerprint" --boot-fingerprint "$boot_fingerprint" \
     --policy "$policy" --installed-state "$state" --execute

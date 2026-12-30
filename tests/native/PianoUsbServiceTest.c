@@ -23,9 +23,13 @@ EFI_STATUS PianoOwnedSmmuMakeRetiredUsbProof(CONST PIANO_OWNED_SMMU *C,CONST PIA
   CONST PIANO_SMMU_SNAPSHOT *S,PIANO_SMMU_RETIRED_USB_PROOF *P){
   ++proof_validator_calls;assert(C==&mUsbContext && !C->Attached && !C->Domain && !C->TableMemory.Signature);
   assert(E->Revision==1 && E->DeviceCleanupStatus==EFI_SUCCESS && E->ControllerCleanupStatus==EFI_SUCCESS &&
-    E->DeviceHalted && E->DmaFreed && E->ClocksReleased && E->GdscReleased && E->ClockReleaseMask==PIANO_USB_CLOCK_RELEASE_MASK);
+    E->DeviceHalted && E->DmaFreed &&
+    (E->Kind==PIANO_USB_RETIRE_RUNNING || E->Kind==PIANO_USB_RETIRE_STARTUP_FAILED_CLEAN || E->Kind==PIANO_USB_RETIRE_HANDOFF_RETAINED) &&
+    E->PhyRetained==(E->Kind==PIANO_USB_RETIRE_HANDOFF_RETAINED));
+  if(E->Kind==PIANO_USB_RETIRE_HANDOFF_RETAINED)assert(!E->ClocksReleased && !E->GdscReleased && !E->ClockReleaseMask && E->DmaBuffersFreed==9);
+  else assert(E->ClocksReleased && E->GdscReleased && E->ClockReleaseMask==PIANO_USB_CLOCK_RELEASE_MASK);
   if(E->Kind==PIANO_USB_RETIRE_STARTUP_FAILED_CLEAN)assert(E->StartupStatus==EFI_TIMEOUT && !E->DmaBuffersAllocated && !E->DmaBuffersFreed);
-  else assert(E->Kind==PIANO_USB_RETIRE_RUNNING && E->DmaBuffersFreed==9);
+  else if(E->Kind==PIANO_USB_RETIRE_RUNNING)assert(E->DmaBuffersFreed==9);
   assert(S->Valid && S->Device[0].Present && !S->Device[1].Present);
   if(!proof_validator_accepts)return EFI_NOT_READY;
   *P=(PIANO_SMMU_RETIRED_USB_PROOF){.Revision=1,.Valid=TRUE,.UsbContext=C,.Execution=*E,.Retired=*S};return EFI_SUCCESS;
@@ -46,7 +50,7 @@ EFI_STATUS PianoOwnedSmmuExpectActiveGpi(PIANO_SMMU_SNAPSHOT *S){
   }
   return EFI_SUCCESS;
 }
-static UINTN held,next_clock,closes,installs,removes,full_captures,backend_reads,backend_infos,stage;
+static UINTN held,next_clock,closes,installs,removes,full_captures,backend_reads,backend_infos,stage,phy_stop_calls;
 static BOOLEAN domain,phy_domain,install_fail,remove_fail,backend_fail,reentry;
 static UINTN scenario;
 static PIANO_USB_SHUTDOWN *visible_shutdown;
@@ -76,7 +80,7 @@ CONST VOID *EFIAPI FdtGetProp(CONST VOID *Fdt,INT32 Node,CONST CHAR8 *Name,INT32
 }
 VOID PianoProbeUsbPower(CONST VOID *Fdt){assert(Fdt==(VOID *)123);}
 EFI_STATUS PianoUsbPhyStart(EFI_CLOCK_PROTOCOL *Clock){assert(Clock==&clock);return EFI_SUCCESS;}
-EFI_STATUS PianoUsbPhyStop(VOID){return EFI_SUCCESS;}
+EFI_STATUS PianoUsbPhyStop(VOID){++phy_stop_calls;return EFI_SUCCESS;}
 static EFI_STATUS EFIAPI locate_clock(EFI_GUID *Guid,VOID *Registration,VOID **Interface){*Interface=&clock;return EFI_SUCCESS;}
 static EFI_STATUS EFIAPI clock_id(EFI_CLOCK_PROTOCOL *C,CONST CHAR8 *Name,UINTN *Id){assert(C==&clock);*Id=!strcmp(Name,"gcc_usb30_prim_gdsc")?100:!strcmp(Name,"gcc_usb3_phy_gdsc")?101:next_clock++;return EFI_SUCCESS;}
 static EFI_STATUS EFIAPI clock_enable(EFI_CLOCK_PROTOCOL *C,UINTN Id){assert(C==&clock);if(Id==100)domain=TRUE;else if(Id==101){assert(domain);phy_domain=TRUE;}else {assert(Id<PIANO_USB_CLOCK_COUNT && domain && phy_domain);held|=1U<<Id;}return EFI_SUCCESS;}
@@ -149,7 +153,7 @@ static VOID tick(UINTN Us) {
 static VOID setup_model(VOID) {
   // Simulated cold reset also releases intentionally retained mock memory.
   for(UINTN I=0;I<ARRAY_SIZE(all);++I){free(all[I]->Cpu);ZeroMem(all[I],sizeof(*all[I]));}
-  init();held=next_clock=closes=installs=removes=full_captures=backend_reads=backend_infos=stage=0;
+  init();held=next_clock=closes=installs=removes=full_captures=backend_reads=backend_infos=stage=phy_stop_calls=0;
   gpi_registered=FALSE;
   regs[0xC120/4]=0x33313130;
   domain=install_fail=remove_fail=backend_fail=reentry=pool_free_warning=FALSE;visible_shutdown=NULL;
@@ -1093,6 +1097,7 @@ static VOID reset_tick(UINTN Us){
     if(reset_case==14){mRing.Cpu=malloc(16);assert(mRing.Cpu);}
   }
 }
+static BOOLEAN auxos_handoff(VOID){return TRUE;}
 static VOID run_reset(UINTN Test){
   setup_model();stall_hook=reset_tick;current_tpl=TPL_APPLICATION;scenario=0;fake_now=0;
   bs.RaiseTPL=raise_tpl;bs.RestoreTPL=restore_tpl;bs.CreateEvent=create_event;bs.CreateEventEx=create_event_ex;bs.SetTimer=set_timer;bs.CloseEvent=close_event;
@@ -1101,6 +1106,7 @@ static VOID run_reset(UINTN Test){
   regs[0xC110/4]=0x00102004;
   regs[0xC1A0/4]=Test==0?0x3139302a:Test==1?0x3138302a:0;
   regs[0xC1A4/4]=0x6574;regs[0xC200/4]=0x00102500;regs[0xC2C0/4]=0x030c1002;
+  if(Test==2){regs[0xC200/4]|=BIT6;regs[0xC2C0/4]|=BIT17;}
   if(Test==7)clock_warning=TRUE;
   if(Test==9)ignore_reset_register_writes=TRUE;
   if(Test==13)regs[0xC408/4]=4096;
@@ -1108,13 +1114,25 @@ static VOID run_reset(UINTN Test){
   assert(PianoDwc3GetStartupFailureEvidence(NULL)==EFI_INVALID_PARAMETER);
   assert(PianoDwc3GetStartupFailureEvidence(&E)==EFI_NOT_READY);
   PIANO_DWC3_SERVICE_CONFIG C={.Context=(VOID *)0x55,.NowUs=now_us,.Storage=&backend};
+  if(Test==2 || Test==3)C.KeepPhyAwake=auxos_handoff;
   EFI_STATUS S=PianoUsbControllerServiceStart((VOID *)123,&C);
   if(Test<=2){
     assert(S==EFI_SUCCESS && mService.State.Started && allocations==10 && reset_elapsed==160000);
     assert(reset_sync==(Test==0?0:50000) && regs[0xC200/4]==0x00102400 && regs[0xC2C0/4]==0x030c1002);
     assert(PianoDwc3GetStartupFailureEvidence(&E)==EFI_NOT_READY);
     PIANO_USB_SERVICE_RETIRE_REPORT R;assert(PianoUsbControllerServiceStop(EFI_SUCCESS,&R)==EFI_SUCCESS && R.Clean && R.DmaBuffersFreed==9);
-    assert(regs[0xC200/4]==0x00102500 && regs[0xC2C0/4]==0x030c1002);
+    assert(regs[0xC200/4]==(Test==2?0x00102400:0x00102500) && regs[0xC2C0/4]==0x030c1002);
+    if(Test==2){
+      assert(R.PhyRetained && !R.ClocksReleased && R.ClockReleaseMask==0);
+      assert(held==PIANO_USB_CLOCK_RELEASE_MASK && domain && phy_domain && phy_stop_calls==0 && mUsbControllerRunning);
+      proof_validator_accepts=TRUE;PIANO_SMMU_RETIRED_USB_PROOF P;
+      assert(PianoUsbControllerMakeRetiredUsbProof((VOID *)123,&P)==EFI_SUCCESS && P.Valid &&
+        P.Execution.Kind==PIANO_USB_RETIRE_HANDOFF_RETAINED && P.Execution.PhyRetained &&
+        !P.Execution.ClocksReleased && !P.Execution.GdscReleased && P.Execution.ClockReleaseMask==0);
+    }else{
+      assert(!R.PhyRetained && R.ClocksReleased && R.ClockReleaseMask==PIANO_USB_CLOCK_RELEASE_MASK);
+      assert(!held && !domain && !phy_domain && phy_stop_calls==1 && !mUsbControllerRunning);
+    }
   }else if(Test==3||Test==9){
     assert(S==EFI_TIMEOUT && reset_elapsed==200000 && !reset_sync && allocations==1 && !mPersistent.Started && !mService.DmaBuffersAllocated);
     assert(PianoDwc3GetStartupFailureEvidence(&E)==EFI_SUCCESS && E.CsftrstTimeoutPreDma && E.ServiceNeverStarted && E.DeviceHalted && E.DmaFreed);

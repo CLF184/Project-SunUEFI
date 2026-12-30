@@ -69,15 +69,6 @@ piano_linux_available() {
     piano_fail "Linux requires an installed SunUEFI ESP and a Linux root partition."; return 1;
   }
 }
-piano_auxos_available() (
-  esp=$(piano_find_esp) || exit 1
-  dir=$(mktemp -d "$MODPATH/.esp-auxos.XXXXXX") || exit 2
-  mounted=false
-  trap '[ "$mounted" = false ] || umount "$dir"; rmdir "$dir"' EXIT
-  mount -t vfat -o ro,nosuid,nodev,noexec "$esp" "$dir" 2>/dev/null || exit 2
-  mounted=true
-  [ -f "$dir/EFI/AuxiliaryOS/AuxOsBoot.efi" ] || exit 1
-)
 piano_android_grow_ready() (
   tool=${MODDIR:-${MODPATH:-}}/bin/piano-resize-f2fs
   [ -x "$tool" ] && "$tool" early-status >/dev/null 2>&1 || return 1
@@ -306,6 +297,103 @@ piano_auxos_clean_runtime_fdt() {
   return 0
 }
 
+piano_fastboot_token_default() {
+  case "$1" in
+    androidboot.verifiedbootstate) printf '%s\n' 'androidboot.verifiedbootstate=orange' ;;
+    androidboot.keymaster) printf '%s\n' 'androidboot.keymaster=1' ;;
+    androidboot.vbmeta.device) printf '%s\n' 'androidboot.vbmeta.device=PARTUUID=22d93361-266c-8d4c-bc42-3fd635e6a008' ;;
+    androidboot.vbmeta.avb_version) printf '%s\n' 'androidboot.vbmeta.avb_version=1.2' ;;
+    androidboot.vbmeta.device_state) printf '%s\n' 'androidboot.vbmeta.device_state=unlocked' ;;
+    androidboot.vbmeta.hash_alg) printf '%s\n' 'androidboot.vbmeta.hash_alg=sha256' ;;
+    androidboot.vbmeta.size) printf '%s\n' 'androidboot.vbmeta.size=17088' ;;
+    androidboot.vbmeta.digest) printf '%s\n' 'androidboot.vbmeta.digest=514c8c6c06a89b3d4cacbc976abbbd39aa45b8123a69127f701d1e60386fedc7' ;;
+    androidboot.veritymode) printf '%s\n' 'androidboot.veritymode=enforcing' ;;
+    androidboot.veritymode.managed) printf '%s\n' 'androidboot.veritymode.managed=yes' ;;
+    androidboot.bootdevice) printf '%s\n' 'androidboot.bootdevice=1d84000.ufshc' ;;
+    androidboot.fstab_suffix) printf '%s\n' 'androidboot.fstab_suffix=default' ;;
+    androidboot.boot_devices) printf '%s\n' 'androidboot.boot_devices=soc/1d84000.ufshc' ;;
+    debug_ext.initrd_size) printf '%s\n' 'debug_ext.initrd_size=0' ;;
+    bootinfo.pureason) printf '%s\n' 'bootinfo.pureason=0x80081' ;;
+    bootinfo.pdreason) printf '%s\n' 'bootinfo.pdreason=0x2' ;;
+    androidboot.hwversion) printf '%s\n' 'androidboot.hwversion=9.9.0' ;;
+    androidboot.hwc) printf '%s\n' 'androidboot.hwc=CN' ;;
+    androidboot.hwlevel) printf '%s\n' 'androidboot.hwlevel=MP' ;;
+    msm_drm.oled_wp) printf '%s\n' 'msm_drm.oled_wp=927c7b' ;;
+    androidboot.panel_build_id) printf '%s\n' 'androidboot.panel_build_id=Pff' ;;
+    androidboot.display_ap_spr) printf '%s\n' 'androidboot.display_ap_spr=0' ;;
+    androidboot.ori) printf '%s\n' 'androidboot.ori=01' ;;
+    hwid.hwid_value) printf '%s\n' 'hwid.hwid_value=589824' ;;
+    hwid.project) printf '%s\n' 'hwid.project=9' ;;
+    hwid.build_adc) printf '%s\n' 'hwid.build_adc=51347' ;;
+    hwid.project_adc) printf '%s\n' 'hwid.project_adc=39422' ;;
+    androidboot.serialno) printf '%s\n' 'androidboot.serialno=194ed9db' ;;
+    androidboot.baseband) printf '%s\n' 'androidboot.baseband=apq' ;;
+    msm_drm.dsi_display0) printf '%s\n' 'msm_drm.dsi_display0=qcom,mdss_dsi_p81_42_02_0a_dualdsi_dsc_vid:' ;;
+    msm_drm.debugpolicy) printf '%s\n' 'msm_drm.debugpolicy=0x20' ;;
+    msm_drm.panel_build_id) printf '%s\n' 'msm_drm.panel_build_id=Pff' ;;
+    msm_kgsl.preempt_enable) printf '%s\n' 'msm_kgsl.preempt_enable=0' ;;
+    androidboot.selinux) printf '%s\n' 'androidboot.selinux=permissive' ;;
+    androidboot.slot_suffix) printf '%s\n' 'androidboot.slot_suffix=_b' ;;
+    rootwait) printf '%s\n' 'rootwait' ;;
+    ro) printf '%s\n' 'ro' ;;
+    init) printf '%s\n' 'init=/init' ;;
+    androidboot.dtbo_idx) printf '%s\n' 'androidboot.dtbo_idx=0' ;;
+    androidboot.dtb_idx) printf '%s\n' 'androidboot.dtb_idx=0' ;;
+    androidboot.force_normal_boot) printf '%s\n' 'androidboot.force_normal_boot=1' ;;
+    boottime.pblt) printf '%s\n' 'boottime.pblt=2362' ;;
+    boottime.xblt) printf '%s\n' 'boottime.xblt=2412' ;;
+    boottime.ablt) printf '%s\n' 'boottime.ablt=19310' ;;
+    log_buf_len) printf '%s\n' 'log_buf_len=2M' ;;
+    loglevel) printf '%s\n' 'loglevel=6' ;;
+    console) printf '%s\n' 'console=ttynull' ;;
+    block2mtd.block2mtd) printf '%s\n' 'block2mtd.block2mtd=/dev/block/by-name/oops,2097152,0' ;;
+    mtdoops.mtddev) printf '%s\n' 'mtdoops.mtddev=0' ;;
+    mtdoops.record_size) printf '%s\n' 'mtdoops.record_size=2097152' ;;
+    mtdoops.dump_oops) printf '%s\n' 'mtdoops.dump_oops=1' ;;
+    printk.always_kmsg_dump) printf '%s\n' 'printk.always_kmsg_dump=1' ;;
+    mtdoops.boot_mode) printf '%s\n' 'mtdoops.boot_mode=0' ;;
+    mtdoops.boot_index) printf '%s\n' 'mtdoops.boot_index=1130' ;;
+    mca_log.charge_boot_mode) printf '%s\n' 'mca_log.charge_boot_mode=0' ;;
+    bootmonitor.devname) printf '%s\n' 'bootmonitor.devname=/dev/block/by-name/blackbox' ;;
+    bootmonitor.bootmode) printf '%s\n' 'bootmonitor.bootmode=normal' ;;
+    bootmonitor.blackbox) printf '%s\n' 'bootmonitor.blackbox=1001' ;;
+  esac
+}
+
+piano_fastboot_token() {
+  piano_ft_name=$1
+  piano_ft_value=
+  case "$piano_ft_name" in
+    androidboot.slot_suffix) [ -n "$piano_slot" ] && piano_ft_value=androidboot.slot_suffix=$piano_slot ;;
+    androidboot.serialno) [ -n "$piano_serial" ] && piano_ft_value=androidboot.serialno=$piano_serial ;;
+    androidboot.bootdevice) [ -n "$piano_bootdevice" ] && piano_ft_value=androidboot.bootdevice=$piano_bootdevice ;;
+    androidboot.boot_devices) [ -n "$piano_boot_devices" ] && piano_ft_value=androidboot.boot_devices=$piano_boot_devices ;;
+    msm_drm.dsi_display0) [ -n "$piano_display" ] && piano_ft_value=msm_drm.dsi_display0=$piano_display ;;
+  esac
+  if [ -n "$piano_ft_value" ]; then printf '%s\n' "$piano_ft_value"; return 0; fi
+  # fastboot passes no external ramdisk; Android's own boot args carry the
+  # Android debug_ext size, which must not leak into the AuxOS boot.
+  if [ "$piano_ft_name" = debug_ext.initrd_size ]; then
+    printf '%s\n' 'debug_ext.initrd_size=0'
+    return 0
+  fi
+  for piano_ft_token in $piano_tokens; do
+    case "$piano_ft_token" in
+      "$piano_ft_name"|"$piano_ft_name"=*) printf '%s\n' "$piano_ft_token"; return 0 ;;
+    esac
+  done
+  case "$piano_ft_name" in androidboot.*)
+    if command -v getprop >/dev/null 2>&1; then
+      piano_ft_value=$(getprop "ro.boot.${piano_ft_name#androidboot.}" 2>/dev/null || true)
+      case "$piano_ft_value" in
+        ''|*[!A-Za-z0-9._:/,@=+%-]*) ;;
+        *) printf '%s=%s\n' "$piano_ft_name" "$piano_ft_value"; return 0 ;;
+      esac
+    fi ;;
+  esac
+  piano_fastboot_token_default "$piano_ft_name"
+}
+
 piano_auxos_runtime_cmdline() {
   piano_cmd=$1
   piano_slot=$2
@@ -313,22 +401,60 @@ piano_auxos_runtime_cmdline() {
   piano_proc_cmdline=${4:-/proc/cmdline}
   piano_tokens=
   [ -r "$piano_proc_cmdline" ] && piano_tokens=$(tr ' ' '\n' < "$piano_proc_cmdline" 2>/dev/null || true)
+  piano_bootdevice=$(printf '%s\n' "$piano_tokens" |
+    sed -n 's/^androidboot\.bootdevice=//p' | head -n 1)
+  piano_boot_devices=$(printf '%s\n' "$piano_tokens" |
+    sed -n 's/^androidboot\.boot_devices=//p' | head -n 1)
+  if [ -z "$piano_bootdevice" ]; then
+    piano_bootdevice=$(getprop ro.boot.bootdevice 2>/dev/null || true)
+  fi
+  if [ -z "$piano_boot_devices" ]; then
+    piano_boot_devices=$(getprop ro.boot.boot_devices 2>/dev/null || true)
+  fi
   if [ -z "$piano_slot" ]; then
     piano_slot=$(printf '%s\n' "$piano_tokens" |
       sed -n 's/^androidboot\.slot_suffix=//p' | head -n 1)
   fi
   if [ -z "$piano_serial" ]; then
     piano_serial=$(printf '%s\n' "$piano_tokens" |
-      sed -n 's/^androidboot\.serialno=//p' | head -n 1)
+      sed -n 's/^androidboot\.serialno=//p' | head -1)
   fi
   piano_display=$(printf '%s\n' "$piano_tokens" |
     sed -n 's/^msm_drm\.dsi_display0=//p' | head -n 1)
   case "$piano_slot" in ''|_[a-z]) ;; *) piano_slot= ;; esac
   case "$piano_serial" in ''|*[!A-Za-z0-9._:-]*) piano_serial= ;; esac
   case "$piano_display" in ''|*[!A-Za-z0-9._:,-]*) piano_display= ;; esac
-  if [ -n "$piano_slot" ]; then piano_cmd="$piano_cmd androidboot.slot_suffix=$piano_slot"; fi
-  if [ -n "$piano_serial" ]; then piano_cmd="$piano_cmd androidboot.serialno=$piano_serial"; fi
-  if [ -n "$piano_display" ]; then piano_cmd="$piano_cmd msm_drm.dsi_display0=$piano_display"; fi
+  case "$piano_bootdevice" in ''|*[!A-Za-z0-9._:/-]*) piano_bootdevice= ;; esac
+  case "$piano_boot_devices" in ''|*[!A-Za-z0-9._:/,-]*) piano_boot_devices= ;; esac
+  # fastboot hands AuxOS ABL's runtime arguments (androidboot vbmeta/verity,
+  # hwversion/hwc, dtbo/dtb idx, ...). Reproduce that same argument set for
+  # the UEFI/ESP path instead of copying the Android boot's own tuning args.
+  for piano_name in \
+    androidboot.verifiedbootstate androidboot.keymaster \
+    androidboot.vbmeta.device androidboot.vbmeta.avb_version \
+    androidboot.vbmeta.device_state androidboot.vbmeta.hash_alg \
+    androidboot.vbmeta.size androidboot.vbmeta.digest \
+    androidboot.veritymode androidboot.veritymode.managed \
+    androidboot.bootdevice androidboot.fstab_suffix androidboot.boot_devices \
+    debug_ext.initrd_size bootinfo.pureason bootinfo.pdreason \
+    androidboot.hwversion androidboot.hwc androidboot.hwlevel \
+    msm_drm.oled_wp androidboot.panel_build_id androidboot.display_ap_spr \
+    androidboot.ori hwid.hwid_value hwid.project hwid.build_adc \
+    hwid.project_adc androidboot.serialno androidboot.baseband \
+    msm_drm.dsi_display0 msm_drm.debugpolicy msm_drm.panel_build_id \
+    msm_kgsl.preempt_enable androidboot.selinux androidboot.slot_suffix \
+    rootwait ro init androidboot.dtbo_idx androidboot.dtb_idx \
+    androidboot.force_normal_boot boottime.pblt boottime.xblt \
+    boottime.ablt log_buf_len loglevel console block2mtd.block2mtd \
+    mtdoops.mtddev mtdoops.record_size mtdoops.dump_oops \
+    printk.always_kmsg_dump mtdoops.boot_mode mtdoops.boot_index \
+    mca_log.charge_boot_mode bootmonitor.devname bootmonitor.bootmode \
+    bootmonitor.blackbox; do
+    piano_token=$(piano_fastboot_token "$piano_name")
+    case "$piano_token" in ''|*[!A-Za-z0-9._:/,@=+%-]*) continue ;; esac
+    case " $piano_cmd " in *" $piano_token "*) continue ;; esac
+    piano_cmd="$piano_cmd $piano_token"
+  done
   printf '%s\n' "$piano_cmd"
 }
 

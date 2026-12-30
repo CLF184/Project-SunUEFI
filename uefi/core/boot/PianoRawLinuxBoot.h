@@ -20,3 +20,7 @@ BOOLEAN PianoRawLinuxPrepared(CONST PIANO_RAW_LINUX_REPORT *,CONST PIANO_PRODUCT
 // Called only after LateHandoffArmRaw accepts the prepared report. Uses the
 // standard EBS call (including its product hook), then never returns on success.
 EFI_STATUS PianoRawLinuxEnter(CONST PIANO_RAW_LINUX_REPORT *);
+// Boot the APPv2-embedded full AuxiliaryOS before ProductCore starts UFS.
+EFI_STATUS PianoRawLinuxBootEmbeddedAuxOs(EFI_HANDLE Image,EFI_SYSTEM_TABLE *SystemTable,
+  CONST VOID *Fdt,CONST VOID *Aux,UINTN AuxBytes,CONST UINT8 *AuxSha256,EFI_STATUS (*ArmExit)(EFI_HANDLE));
+BOOLEAN PianoRawLinuxEmbeddedPrepared(EFI_HANDLE Image);

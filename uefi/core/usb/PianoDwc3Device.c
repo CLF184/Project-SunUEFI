@@ -1406,8 +1406,15 @@ EFI_STATUS PianoDwc3ServiceStop(EFI_STATUS Reason) {
   }
   UINTN Retained=0,Freed=0;
   if(mService.PhyAwake) {
-    Dw(0xC2C0,mService.OldPipe);Dw(0xC200,mService.OldGusb2);
-    if(!ServiceRestoreReadback(0xC2C0,mService.OldPipe) || !ServiceRestoreReadback(0xC200,mService.OldGusb2)) {
+    UINT32 Pipe=mService.OldPipe,Gusb2=mService.OldGusb2;
+    // AuxOS requests DCTL.CSFTRST before clearing PHY suspend.
+    if(Status==EFI_SUCCESS && mService.EverStarted && mService.Config.KeepPhyAwake &&
+       mService.Config.KeepPhyAwake()) {
+      Pipe&=~BIT17;
+      Gusb2&=~(BIT6|BIT8);
+    }
+    Dw(0xC2C0,Pipe);Dw(0xC200,Gusb2);
+    if(!ServiceRestoreReadback(0xC2C0,Pipe) || !ServiceRestoreReadback(0xC200,Gusb2)) {
       Status=Cleanup=EFI_DEVICE_ERROR;mService.Uncertain=TRUE;
     }else mService.PhyAwake=FALSE;
   }

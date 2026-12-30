@@ -1043,7 +1043,8 @@ EFI_STATUS PianoUfsAcceptRetiredUsb(CONST PIANO_SMMU_RETIRED_USB_PROOF *Proof) {
   Status=PianoOwnedSmmuPrepareRetiredUsbContract(&mContext,Proof,&Current,&mRetiredUsbContract);
   if(Status!=EFI_SUCCESS)return Status;
   mContext.RetiredUsbContract=&mRetiredUsbContract;
-  DEBUG((DEBUG_WARN,"SUNUEFI_UFS_ACCEPT_RETIRED_USB slot=%u usb_domain_freed=1 clocks_released=1 exact_contract=1\n",mRetiredUsbContract.PeerSlot));
+  DEBUG((DEBUG_WARN,"SUNUEFI_UFS_ACCEPT_RETIRED_USB slot=%u usb_domain_freed=1 clocks_released=%u phy_retained=%u exact_contract=1\n",
+    mRetiredUsbContract.PeerSlot,Proof->Execution.ClocksReleased?0:1,Proof->Execution.PhyRetained?1:0));
   return EFI_SUCCESS;
 }
 EFI_STATUS PianoUfsBlockIoShutdownForReset(VOID){

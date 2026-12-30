@@ -66,9 +66,14 @@ BOOLEAN PianoProductOwnersUsbRetired(CONST PIANO_PRODUCT_OWNERS *O) {
   if(UsbAbsent(O))return O->Report.UsbStartupFailedClean&&!O->Report.UsbStopped&&!O->Report.Usb.Attempted&&
     O->Report.UsbStatus==EFI_NOT_STARTED&&StartupUsbConfig(&O->Config)&&
     !CompareMem(&O->UsbProof,O->Config.StartupUsbProof,sizeof(O->UsbProof));
-  return (O->Report.RegisteredStartedMask&PIANO_OWNER_USB)&&!(O->Report.RegisteredAbsentMask&PIANO_OWNER_USB)&&
-    O->Report.UsbStopped&&!O->Report.UsbStartupFailedClean&&!O->Config.StartupUsbProof&&
-    O->UsbProof.Execution.Kind==PIANO_USB_RETIRE_RUNNING;
+  if(!((O->Report.RegisteredStartedMask&PIANO_OWNER_USB)&&!(O->Report.RegisteredAbsentMask&PIANO_OWNER_USB)&&
+    O->Report.UsbStopped&&!O->Report.UsbStartupFailedClean&&!O->Config.StartupUsbProof))return FALSE;
+  if(O->UsbProof.Execution.Kind==PIANO_USB_RETIRE_RUNNING)
+    return !O->Report.Usb.PhyRetained && !O->UsbProof.Execution.PhyRetained;
+  return O->UsbProof.Execution.Kind==PIANO_USB_RETIRE_HANDOFF_RETAINED &&
+    O->Report.Origin==PianoProductRequestEfi && O->Report.Usb.PhyRetained && !O->Report.Usb.ClocksReleased &&
+    O->UsbProof.Execution.PhyRetained && !O->UsbProof.Execution.ClocksReleased &&
+    !O->UsbProof.Execution.GdscReleased && O->UsbProof.Execution.ClockReleaseMask==0;
 }
 STATIC BOOLEAN RefIncrement(CONST UINT16 Before[2],CONST UINT16 After[2]){
   return Before[0]<MAX_UINT16&&After[0]==Before[0]+1&&After[1]==Before[1];
@@ -297,9 +302,11 @@ EFI_STATUS PianoProductOwnersResolveReturnedAction(PIANO_PRODUCT_OWNERS *Owners)
   return EFI_NOT_READY;
 }
 STATIC BOOLEAN UsbClean(CONST PIANO_USB_SERVICE_RETIRE_REPORT *R) {
-  return R->Revision==1 && R->Attempted && R->Clean && !R->Retained && R->Status==EFI_SUCCESS &&
+  if(!(R->Revision==1 && R->Attempted && R->Clean && !R->Retained && R->Status==EFI_SUCCESS &&
     R->DeviceStatus==EFI_SUCCESS && R->OwnedCloseStatus==EFI_SUCCESS && R->TimerCloseStatus==EFI_SUCCESS &&
-    R->DeviceHalted && R->DmaFreed && R->DomainFreed && R->ClocksReleased && R->DmaBuffersFreed==9 && R->ClockReleaseMask==PIANO_USB_CLOCK_RELEASE_MASK;
+    R->DeviceHalted && R->DmaFreed && R->DomainFreed && R->DmaBuffersFreed==9))return FALSE;
+  return R->PhyRetained?(!R->ClocksReleased && R->ClockReleaseMask==0):
+    (R->ClocksReleased && R->ClockReleaseMask==PIANO_USB_CLOCK_RELEASE_MASK);
 }
 STATIC BOOLEAN UfsClean(CONST PIANO_UFS_RESET_REPORT *R) {
   return R && R->Started && R->Prepared && R->Returned && R->Clean && !R->Failed && R->TplHeld &&

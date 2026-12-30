@@ -11,3 +11,4 @@ __pycache__/
 uefi/handoff/bootshim/BootShim.bin
 uefi/handoff/bootshim/BootShim.elf
 docs/opencode-sunuefi-transcript.md
+vendor/auxos/AuxiliaryOS.img

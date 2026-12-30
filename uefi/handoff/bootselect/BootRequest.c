@@ -26,20 +26,20 @@ typedef struct {
   int Valid;
   uint64_t Sequence;
   unsigned Target;
-  unsigned Theme;
+  unsigned Theme, Flags;
 } REQUEST_RECORD;
 
-static int ValidTheme(const uint8_t *P, const uint8_t Generation[16], uint64_t Sequence, unsigned *Theme) {
+static int ValidTheme(const uint8_t *P, const uint8_t Generation[16], uint64_t Sequence,
+                      unsigned *Theme, unsigned *Flags) {
   static const uint8_t Magic[16] = "SUNUEFI-THEME1";
-  unsigned I;
   if (!Equal(P, Magic, sizeof(Magic)) || Le32(P + 16) != 1 ||
       Le32(P + 20) != PIANO_BOOT_REQUEST_RECORD_BYTES ||
       Le64(P + 24) != Sequence || Le32(P + 32) > PIANO_BOOT_REQUEST_THEME_DARK ||
+      Le32(P + 56) > PIANO_BOOT_REQUEST_FLAG_AUXOS_INSTALLED || Le32(P + 60) != 0 ||
       Le32(P + 36) != PianoBootRequestCrc32(P) ||
       !Equal(P + 40, Generation, 16)) return 0;
-  for (I = 56; I < PIANO_BOOT_REQUEST_RECORD_BYTES; ++I)
-    if (P[I]) return 0;
   *Theme = Le32(P + 32);
+  *Flags = Le32(P + 56);
   return 1;
 }
 
@@ -55,8 +55,9 @@ static REQUEST_RECORD Read(const uint8_t *P, const uint8_t Generation[16]) {
       Le32(P + 32) > PIANO_BOOT_REQUEST_WINDOWS || Le32(P + 36) != PianoBootRequestCrc32(P)) return R;
   for (I = 56; I < PIANO_BOOT_REQUEST_RECORD_BYTES; ++I) if (P[I]) return R;
   R.Sequence = Le64(P + 24); R.Target = Le32(P + 32); R.Valid = 1;
-  if (!ValidTheme(P + PIANO_BOOT_REQUEST_THEME_OFFSET, Generation, R.Sequence, &R.Theme))
-    R.Theme = PIANO_BOOT_REQUEST_THEME_LIGHT;
+  if (!ValidTheme(P + PIANO_BOOT_REQUEST_THEME_OFFSET, Generation, R.Sequence, &R.Theme, &R.Flags)) {
+    R.Theme = PIANO_BOOT_REQUEST_THEME_LIGHT; R.Flags = 0;
+  }
   return R;
 }
 
@@ -79,6 +80,7 @@ static int Select(const void *Pages, const uint8_t Generation[16], REQUEST_RECOR
     if (First.Target != Second.Target) return 0;
     *Result = First;
     if (First.Theme != Second.Theme) Result->Theme = PIANO_BOOT_REQUEST_THEME_LIGHT;
+    if (First.Flags != Second.Flags) Result->Flags = 0;
     return 1;
   }
   *Result = First.Sequence > Second.Sequence ? First : Second;
@@ -93,4 +95,9 @@ unsigned PianoBootRequestSelect(const void *Pages, const uint8_t Generation[16])
 unsigned PianoBootRequestSelectTheme(const void *Pages, const uint8_t Generation[16]) {
   REQUEST_RECORD R;
   return Select(Pages, Generation, &R) ? R.Theme : PIANO_BOOT_REQUEST_THEME_LIGHT;
+}
+
+unsigned PianoBootRequestSelectFlags(const void *Pages, const uint8_t Generation[16]) {
+  REQUEST_RECORD R;
+  return Select(Pages, Generation, &R) ? R.Flags : 0;
 }
